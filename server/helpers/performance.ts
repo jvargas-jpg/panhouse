@@ -5,20 +5,10 @@
 // exclusión: KPIs, alertas y desempeño la reutilizan en vez de
 // reimplementarla.
 
+import { pauseIntervals } from './planning/calendar.js';
 export interface RangoPausa {
   fechaInicio: Date;
   fechaFin: Date | null;
-}
-
-function msSolapadosConPausa(inicio: Date, fin: Date, pausa: RangoPausa, ahora: Date): number {
-  const pausaInicio = pausa.fechaInicio;
-  const pausaFin = pausa.fechaFin ?? ahora;
-
-  const desde = pausaInicio > inicio ? pausaInicio : inicio;
-  const hasta = pausaFin < fin ? pausaFin : fin;
-
-  const solapadoMs = hasta.getTime() - desde.getTime();
-  return solapadoMs > 0 ? solapadoMs : 0;
 }
 
 export function calcularDuracionEfectivaMs(
@@ -30,10 +20,8 @@ export function calcularDuracionEfectivaMs(
   const duracionTotalMs = fin.getTime() - inicio.getTime();
   if (duracionTotalMs <= 0) return 0;
 
-  const msPausados = pausas.reduce(
-    (total, pausa) => total + msSolapadosConPausa(inicio, fin, pausa, ahora),
-    0,
-  );
+  const ranges=pauseIntervals(pausas.map(p=>({start:p.fechaInicio.toISOString(),end:p.fechaFin?.toISOString()??null})),ahora.getTime());
+  const msPausados=ranges.reduce((sum,[a,b])=>sum+Math.max(0,Math.min(fin.getTime(),b)-Math.max(inicio.getTime(),a)),0);
 
   return Math.max(duracionTotalMs - msPausados, 0);
 }

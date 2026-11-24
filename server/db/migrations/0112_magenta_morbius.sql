@@ -1,0 +1,2 @@
+ALTER TABLE "preparaciones_proyecto" ADD COLUMN "reunion_operativa_meet_url" text;--> statement-breakpoint
+ALTER TABLE "preparaciones_proyecto" ADD COLUMN "reunion_operativa_enviada_en" timestamp with time zone;

@@ -40,7 +40,7 @@ describe('Centro de decisiones de Edición',()=>{
    await actualizarCapituloAutor(p.id,1,{fechaEnvioAutor:'2026-10-08'},specialist.id);
    d=await editorialDashboard(now);expect(d.summary.overdue).toBe(0);expect(d.interventionDistribution).toContainEqual({state:'Esperando autor',count:1});expect(d.attentionItems.some(i=>i.chapter===1)).toBe(false);
    await actualizarCapituloAutor(p.id,1,{fechaRespuestaReal:'2026-10-22'},specialist.id);
-   const feedback=(await editorialInterventions('2026-10-23')).find(i=>i.chapter===1)!;expect(feedback.state).toBe('Requiere ajustes');expect(feedback.dueDate).toBeNull();expect(feedback.overdue).toBe(false);
+   const feedback=(await editorialInterventions('2026-10-23')).find(i=>i.chapter===1)!;expect(feedback.state).toBe('Requiere ajustes');expect(feedback.dueDate).toBe('2026-10-23');expect(feedback.overdue).toBe(false);
    await actualizarCapituloEditor(p.id,1,{fechaEntregaEditor:'2026-10-23'},editor.id);
    expect((await editorialInterventions()).find(i=>i.chapter===1)?.actionable).toBe(false);
    expect((await editorialDashboard(now)).interventionDistribution.reduce((n,x)=>n+x.count,0)).toBe(2);
@@ -70,7 +70,7 @@ describe('Centro de decisiones de Edición',()=>{
    await actualizarCapituloEditor(p.id,1,{fechaInicioEditor:'2026-10-01',fechaEntregaEditor:'2026-10-23'},editor.id);
    await actualizarCapituloAutor(p.id,1,{fechaEnvioAutor:'2026-10-23',fechaRespuestaReal:'2026-10-23'},specialist.id);
    await actualizarCapituloAutor(p.id,1,{fechaPautadaFeedback:'2026-10-27'},specialist.id);await actualizarCapituloAutor(p.id,1,{enlaces:['https://drive.test/feedback']},specialist.id);
-   expect((await editorialInterventions('2026-10-23'))[0]).toMatchObject({state:'Requiere ajustes',dueDate:null,overdue:false});
+   expect((await editorialInterventions('2026-10-23'))[0]).toMatchObject({state:'Requiere ajustes',dueDate:'2026-10-24',overdue:false});
    await actualizarCapituloEditor(p.id,1,{fechaEntregaEditor:'2026-10-23'},editor.id);await actualizarCapituloEditor(p.id,1,{fechaEntregaEditor:'2026-10-23'},editor.id);
    expect((await db.select().from(auditLogs).where(and(eq(auditLogs.proyectoId,p.id),eq(auditLogs.accion,'CAPITULO_FEEDBACK_APLICADO'))))).toHaveLength(1);
  });

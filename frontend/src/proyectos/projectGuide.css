@@ -38,3 +38,18 @@
 .pg-schedule-item{background:#f4f8f9;border:1px solid #dce7ea;border-radius:10px;padding:12px 16px;font-size:13px;color:#3a545f;display:flex;flex-direction:column;gap:3px}
 .pg-schedule-item strong{color:#244f61;font-size:14px}
 @media(max-width:640px){.pg-wizard{padding:32px 16px;min-height:300px}.pg-wizard-card h2{font-size:22px}.pg-wizard-timer{font-size:30px}}
+.pg-contact-wizard .pg-wizard-card{width:100%;max-width:600px;gap:18px}
+.pg-contact-wizard .pg-wizard-timer{font-size:40px;color:#244f61;line-height:1.2}
+.pg-contact-wizard .pg-wizard-timer-late{color:#b8482f}
+.pg-contact-form{width:100%;margin:1rem auto 0;text-align:left}
+.pg-contact-form>label{display:block;font-weight:650;margin-bottom:.6rem;color:#294552}
+.pg-contact-send{display:flex;gap:.65rem;align-items:stretch}
+.pg-contact-send input{flex:1;min-width:0;border:1px solid #bdcfd5;border-radius:10px;padding:.85rem 1rem;background:#fff;color:#243f4b;font:inherit}
+.pg-contact-send input:focus{outline:3px solid #dbeaf0;border-color:#265566}
+.pg-contact-send .pg-primary{white-space:nowrap;padding:.85rem 1.3rem;margin:0}
+.pg-contact-help{font-size:.9rem;color:#657e88;line-height:1.6}
+.pg-contact-invitation{display:flex;flex-direction:column;gap:.5rem;width:100%;padding:1rem 1.2rem;background:#edf7f3;border:1px solid #c7e1d5;border-radius:12px;color:#286150;text-align:left}
+.pg-contact-invitation a{font-size:.95rem;color:inherit;text-decoration:underline}
+.pg-contact-finish{width:100%;border-top:1px solid #dfe8ec;padding-top:1rem}
+.pg-contact-finish>p{font-size:.95rem;line-height:1.6;color:#647c87}
+@media(max-width:540px){.pg-contact-send{flex-direction:column}.pg-contact-send .pg-primary{width:100%}.pg-contact-wizard .pg-wizard-timer{font-size:32px}.pg-contact-wizard{padding:24px 0}}

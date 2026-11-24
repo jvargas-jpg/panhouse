@@ -60,6 +60,13 @@ export async function inviteAuthor(projectId:string,input:{authorId:string;email
     return crearOReactivarCuentaAutor(tx,input.authorId,[input.email.trim().toLowerCase()],actor.id,p.id);
   });
 }
+// Reuses account activation when an assigned Specialist explicitly sends the initial meeting.
+export async function ensureInitialMeetingAuthorAccount(tx:Tx,authorId:string,actorId:string,projectId:string){
+ const [author]=await tx.select().from(autores).where(eq(autores.id,authorId));ensure(author,'Autor no encontrado',404);
+ const emails=[...new Set((author.email??[]).map(email=>email.trim().toLowerCase()).filter(Boolean))];
+ ensure(emails.length>0,'Registra el correo del autor en Comercial antes de enviar la reunión.',409);
+ return crearOReactivarCuentaAutor(tx,authorId,emails,actorId,projectId);
+}
 // Acción explícita de Comercial ("¿enviar/reenviar su enlace de acceso?",
 // disparada por un popup de confirmación al crear un autor con correo o al
 // editar y cambiar su(s) correo(s)) — a diferencia del auto-invite al crear

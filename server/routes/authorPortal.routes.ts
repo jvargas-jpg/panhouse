@@ -36,8 +36,8 @@ export async function authorPortalRoutes(app:FastifyInstance){
   app.get('/projects',{preHandler:author},async req=>({projects:await authorProjects(req.user!)}));
   app.get('/projects/:id',{preHandler:author},async req=>{
     const projectId=id.parse((req.params as {id:string}).id);await portalProject(projectId,req.user!);
-    const [approvals,documents,requests,projects]=await Promise.all([portalApprovals(req.user!,projectId),portalDocuments(req.user!,projectId),portalRequests(req.user!,projectId),authorProjects(req.user!)]);
-    return {project:projects.find(p=>p.id===projectId),approvals,documents,requests};
+    const [approvals,documents,requests,projects,meetings]=await Promise.all([portalApprovals(req.user!,projectId),portalDocuments(req.user!,projectId),portalRequests(req.user!,projectId),authorProjects(req.user!),authorUpcomingMeetings(req.user!,projectId)]);
+    return {project:projects.find(p=>p.id===projectId),approvals,documents,requests,meetings};
   });
   app.get('/meetings',{preHandler:author},async req=>({meetings:await authorUpcomingMeetings(req.user!)}));
   app.post('/meetings/:reunionId/cambio',{preHandler:author},async req=>{

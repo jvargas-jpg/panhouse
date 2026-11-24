@@ -3,6 +3,7 @@ import type { PgTable } from 'drizzle-orm/pg-core';
 import { db } from '../db/client.js';
 import { decisiones, editorialDeliveries, capitulos, contratosCorreccion, correcciones, direccionesCreativas, disenos, disenoVersiones, fichaCalidadFases, fichaDisenoPropuestas, fichaDocumentalDatos, fichasTrazabilidad, fases, pasos, preparacionesProyecto, projectAssignments, projectDriveFolders, projectDriveWorkspaces, proyectos, reunionesExtraccion, servicios, servicioFases, solicitudesArea, users, workItems } from '../db/schema/index.js';
 import type { Tx } from './tx.js';
+import { approvalRequests, auditLogs, pausas, planningTimeSegments,planningPolicies } from '../db/schema/index.js';
 import type { FinalPackageGate, GuideRequirement } from '../../shared/projectGuide.js';
 import { getProjectFinancialStatus } from './estadoFinanciero.js';
 
@@ -12,13 +13,17 @@ export const requirement = (id: string, label: string, value: unknown, source: s
 function factRows<T extends PgTable>(table: T, condition: SQL, order?: SQL) {
   const columns = getTableColumns(table);
   const fields = Object.entries(columns).flatMap(([key, column]) => [sql`${key}::text`, sql`${column}`]);
-  return sql<T['$inferSelect'][]>`(select coalesce(jsonb_agg(jsonb_build_object(${sql.join(fields, sql`, `)}) ${order ? sql`order by ${order}` : sql``}), '[]'::jsonb) from ${table} where ${condition})`
+  const objects:SQL[]=[];
+  // PostgreSQL limits function calls to 100 arguments; large canonical fichas exceed 50 fields.
+  for(let i=0;i<fields.length;i+=80)objects.push(sql`jsonb_build_object(${sql.join(fields.slice(i,i+80),sql`, `)})`);
+  return sql<T['$inferSelect'][]>`(select coalesce(jsonb_agg((${sql.join(objects,sql` || `)}) ${order ? sql`order by ${order}` : sql``}), '[]'::jsonb) from ${table} where ${condition})`
     .mapWith((value: Record<string, unknown>[]) => value.map(row => Object.fromEntries(Object.entries(columns).map(([key, column]) => [key, row[key] == null ? null : column.mapFromDriverValue(row[key])])) as T['$inferSelect']));
 }
 // One fact loader feeds the guide and the existing package write guard.
 export async function projectWorkflowFactsMany(ids: string[], client: typeof db | Tx = db) {
   if (!ids.length) return [];
-  const projects = await client.select({ p: proyectos, serviceCode: servicios.codigo,
+  const projects = await client.select({ p: proyectos, serviceCode: servicios.codigo, service: servicios,
+    traceability: factRows(fichasTrazabilidad, sql`${fichasTrazabilidad.proyectoId}=${proyectos.id}`),
     editorId: sql<string | null>`case when exists(select 1 from project_assignments a where a.proyecto_id=${proyectos.id} and a.tipo='editor' and a.work_item_id is null) then (select a.usuario_id from project_assignments a where a.proyecto_id=${proyectos.id} and a.tipo='editor' and a.work_item_id is null and a.finalizado_en is null order by a.asignado_en desc,a.id desc limit 1) else ${proyectos.editorId} end`,
     correction: factRows(correcciones, sql`${correcciones.proyectoId}=${proyectos.id}`, sql`${correcciones.createdAt} desc, ${correcciones.id} desc`),
     creative: factRows(direccionesCreativas, sql`${direccionesCreativas.proyectoId}=${proyectos.id}`, sql`${direccionesCreativas.createdAt} desc, ${direccionesCreativas.id} desc`),
@@ -40,6 +45,12 @@ export async function projectWorkflowFactsMany(ids: string[], client: typeof db 
     deliveries: factRows(editorialDeliveries, sql`${editorialDeliveries.projectId}=${proyectos.id}`, sql`${editorialDeliveries.submittedAt} desc`),
     preparation: factRows(preparacionesProyecto, sql`${preparacionesProyecto.proyectoId}=${proyectos.id}`),
     extraction: factRows(reunionesExtraccion, sql`${reunionesExtraccion.proyectoId}=${proyectos.id}`, sql`${reunionesExtraccion.numero}`),
+    phaseLinks: factRows(servicioFases, sql`${servicioFases.servicioId}=${proyectos.servicioId} and ${servicioFases.activo}`),
+    pauses: factRows(pausas, sql`${pausas.proyectoId}=${proyectos.id}`),
+    approvals: factRows(approvalRequests, sql`${approvalRequests.projectId}=${proyectos.id}`,sql`${approvalRequests.requestedAt}`),
+    timeSegments: factRows(planningTimeSegments,sql`${planningTimeSegments.projectId}=${proyectos.id}`),
+    policyVersions: factRows(planningPolicies,sql`${planningPolicies.serviceCode}=${servicios.codigo}`,sql`${planningPolicies.version}`),
+    timelineEvents: factRows(auditLogs,sql`${auditLogs.proyectoId}=${proyectos.id} and (${auditLogs.accion} like 'CAPITULO_%' or ${auditLogs.accion} in ('INTAKE_RRPP_INICIADO','DIAGNOSTICO_COMPLETADO','REUNION_EXTRACCION_COMPLETADA','PREPARACION_INICIAL_ACTUALIZADA','PROYECTO_ESTADO_CAMBIADO','FICHA_DOCUMENTAL_ACTUALIZADA','CORRECCION_CERRADA','FEEDBACK_TRIPA_REGISTRADO'))`,sql`${auditLogs.createdAt}`),
   }).from(proyectos).innerJoin(servicios, eq(servicios.id, proyectos.servicioId)).where(inArray(proyectos.id, ids));
   return projects.map(f => ({ ...f, versions: f.versions.map(v => ({ v, type: f.designs.find(d=>d.id===v.disenoId)!.tipo })), configuration: f.configuration.map(c=>({id:c.id,code:c.codigo,name:c.nombre})), documents: f.documents[0]?.datos ?? {} }));
 }

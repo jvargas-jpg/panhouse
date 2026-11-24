@@ -1,0 +1,64 @@
+{
+  "checks": [
+    "QA preserves Editor +2, Author +3, application in time",
+    "Projection is separate from the stored objective",
+    "Header shows weighted progress and time consumed separately",
+    "Current chapter clock shows its responsible actor",
+    "Completed segment history is inspectable inside the guide",
+    "No horizontal overflow at 768px",
+    "No horizontal overflow at 375px",
+    "Chief and specialist use identical target/projection/GAP",
+    "Portfolio displays the same planning metrics",
+    "Admin can save a versioned timing policy",
+    "No browser runtime errors"
+  ],
+  "screens": [
+    "desktop-history.png",
+    "desktop.png",
+    "768.png",
+    "375.png",
+    "portfolio.png",
+    "admin-configuration.png"
+  ],
+  "errors": [],
+  "example": {
+    "operationalProgress": 21.3,
+    "targetDate": "2026-12-10",
+    "projectedCompletionDate": "2027-01-07",
+    "generalGap": 28,
+    "criticalPath": [
+      "diagnosis",
+      "production_intake",
+      "structure",
+      "extraction:2",
+      "chapter:2:edit",
+      "chapter:2:feedback",
+      "chapter:2:apply",
+      "manuscript_kit",
+      "manuscript_feedback",
+      "manuscript_apply",
+      "correction",
+      "correction_review",
+      "layout",
+      "quality",
+      "quality_approval",
+      "final_review",
+      "final_package",
+      "digital"
+    ],
+    "history": [
+      {
+        "label": "Capítulo 1 · Edición",
+        "activityGap": 2
+      },
+      {
+        "label": "Capítulo 1 · Feedback Autor",
+        "activityGap": 3
+      },
+      {
+        "label": "Capítulo 1 · Aplicación de feedback",
+        "activityGap": 0
+      }
+    ]
+  }
+}

@@ -22,6 +22,7 @@ import { eq } from 'drizzle-orm';
 export async function completarPreparacionDePrueba(proyectoId: string) {
   await db.insert(preparacionesProyecto).values({ proyectoId, recibidoEn:new Date('2026-10-01'),expedienteRevisadoEn:new Date('2026-10-01'),primerContactoEn:new Date('2026-10-01'),reunionOperativaFecha:new Date('2026-10-01'),reunionOperativaRealizada:true,
     driveCarpetaUrl:'https://drive.google.com/drive/folders/fixture',grabacionUrl:'https://example.test/grabacion',transcripcionUrl:'https://example.test/transcripcion',minutaUrl:'https://example.test/minuta',cronogramaUrl:'https://example.test/cronograma',
+    resumenGeminiUrl:'https://example.test/resumen-gemini',diagnosticoLibroUrl:'https://example.test/diagnostico-libro',diagnosticoAutorUrl:'https://example.test/diagnostico-autor',cuadroRetosUrl:'https://example.test/retos',
     // Solo relevantes si el servicio es 'EF' (Escritura Fantasma); datos inertes para el resto.
     estructuraPreliminaresUrl:'https://example.test/estructura-preliminares',solicitudInformacionAutorUrl:'https://example.test/sobre-el-autor',extraccionEnlaces:['https://example.test/extraccion-1'] });
   await db.insert(reunionesExtraccion).values({ proyectoId, numero:1, fechaHora:new Date('2026-10-01T14:00:00Z'), duracionMinutos:90, realizada:true, videoUrl:'https://example.test/video-sesion-1', notasGeminiUrl:'https://example.test/notas-gemini-sesion-1' });

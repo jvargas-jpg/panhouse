@@ -1,0 +1,33 @@
+{
+  "database": "panhouse_editor_assignment_qa_1795534139294",
+  "assignmentMs": 335,
+  "checks": [
+    "Real specialist UI sends editor request",
+    "Request switches to Jefatura assigning state",
+    "Continue disabled while awaiting assignment",
+    "Separate backend instance assigns Luis Mendoza",
+    "SSE updates confirmed editor name without reload in under 3 seconds",
+    "Assigned confirmation stays visible until Continue is clicked",
+    "Continue opens editorial coordination",
+    "Desktop, laptop and mobile layouts without horizontal overflow",
+    "Disposable database; no actual project or email changes"
+  ],
+  "layouts": [
+    {
+      "label": "laptop",
+      "pageWidth": 1280,
+      "contentWidth": 1009,
+      "contentScroll": 1009,
+      "cardWidth": 947,
+      "cardScroll": 947
+    },
+    {
+      "label": "mobile",
+      "pageWidth": 390,
+      "contentWidth": 390,
+      "contentScroll": 390,
+      "cardWidth": 360,
+      "cardScroll": 360
+    }
+  ]
+}

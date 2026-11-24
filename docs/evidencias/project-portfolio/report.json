@@ -1,0 +1,24 @@
+{
+  "checks": [
+    "Welcome is green",
+    "Pending editor request is visible",
+    "Assigned editor is visible",
+    "Chapters show separate next actors",
+    "tablet: no horizontal overflow",
+    "mobile: no horizontal overflow",
+    "Starting persists across reloads and portfolio matches the wizard",
+    "Feedback updates automatically without reloading the portfolio",
+    "Search filters the portfolio",
+    "No browser runtime errors"
+  ],
+  "screens": [
+    "desktop",
+    "desktop-chapters",
+    "tablet",
+    "tablet-chapters",
+    "mobile",
+    "mobile-chapters",
+    "desktop-feedback-updated"
+  ],
+  "errors": []
+}

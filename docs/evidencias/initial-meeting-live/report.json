@@ -1,0 +1,19 @@
+{
+  "database": "panhouse_meeting_live_qa_1795530391877",
+  "invitationMs": 323,
+  "removalMs": 316,
+  "events": [
+    "ready",
+    "change",
+    "change"
+  ],
+  "checks": [
+    "Two isolated authenticated browser sessions",
+    "Real UI sends Meet to real backend",
+    "SSE delivers confirmed change",
+    "Author receives invitation above book without reload",
+    "Parar removes invitation without reload",
+    "Continue enabled after confirmation",
+    "No workers or outbound mail"
+  ]
+}

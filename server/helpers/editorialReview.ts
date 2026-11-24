@@ -7,6 +7,7 @@ import { withCorporateDrive, type CorporateDriveOperation } from '../modules/int
 import type { ProjectDriveStorageProvider } from '../modules/integrations/google-drive/provider.js';
 import type { EditorialReviewFile, EditorialReviewGuide, EditorialReviewMetadata, EditorialReviewResponse, EditorialReviewVersion, SubmitEditorialReview } from '../../shared/editorialReview.js';
 import { authorNotice, ensure, portalAudit, portalProject, decideApproval } from './authorPortal.js';
+import { automaticDeadline } from './planning/deadlines.js';
 import type { AuthenticatedUser } from './session.js';
 import type { Tx } from './tx.js';
 import { diaCaracas } from './atencionEspecialista.js';
@@ -112,11 +113,11 @@ async function createReview(tx:Tx,p:typeof proyectos.$inferSelect,workItemId:str
   const label=metadata.kind==='chapter'?`Capítulo ${metadata.chapterNumber}`:metadata.kind==='manuscript'?'Tripa completa':'Títulos propuestos';
   const type=metadata.kind==='chapter'?'capitulo':metadata.kind==='manuscript'?'tripa_completa':'titulos_propuestos';
   const id=randomUUID(),today=diaCaracas(new Date());
-  const due=metadata.kind==='chapter'?calcularFechaPautadaFeedbackCapitulo(today):metadata.kind==='manuscript'?calcularFechaPautadaFeedbackTripa(today):null;
+  const due=metadata.kind==='titles'?null:await automaticDeadline(tx,p.id,metadata.kind==='chapter'?'chapter_feedback':'manuscript_feedback',new Date().toISOString());
   const [wait]=await tx.insert(workItems).values({proyectoId:p.id,tipo:'aprobacion_autor',businessKey:id,estado:'bloqueado',gateBloqueante:'ESPERANDO_AUTOR',observaciones:label}).returning();
   const [review]=await tx.insert(approvalRequests).values({id,projectId:p.id,authorId:p.autorId,type,title:`${label} · v${metadata.version}`,
     instructions:metadata.kind==='titles'?'Elige uno de los títulos propuestos o pulsa No aprobar para solicitar otras propuestas. Puedes añadir un comentario opcional.':'Revisa esta versión. Puedes aprobarla o subir el documento con tus comentarios para que el Editor prepare una nueva versión.',
-    originId,originWorkItemId:workItemId,waitWorkItemId:wait!.id,requestedBy:actorId,previousId,dueAt:due?new Date(due+'T23:59:59-04:00'):null,editorialReview:metadata}).returning();
+    originId,originWorkItemId:workItemId,waitWorkItemId:wait!.id,requestedBy:actorId,previousId,dueAt:due,editorialReview:metadata}).returning();
   if(documentId)await tx.insert(approvalArtifacts).values({approvalId:id,documentId});
   await tx.update(workItems).set({estado:'bloqueado',gateBloqueante:'ESPERANDO_AUTOR',fechaFinReal:null}).where(eq(workItems.id,workItemId));
   await authorNotice(tx,p.autorId,p.id,metadata.kind==='chapter'?`Tienes un capítulo que revisar: ${label} v${metadata.version}.`:metadata.kind==='titles'?'Tienes títulos propuestos para elegir.':`Tienes una nueva versión de la tripa completa para revisar: v${metadata.version}.`,`/autor/aprobaciones/${id}`,`approval:${id}`);

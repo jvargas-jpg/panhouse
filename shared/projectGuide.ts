@@ -3,7 +3,16 @@ export type GuideState = 'Disponible' | 'En curso' | 'Esperando tercero' | 'Bloq
 export interface GuideStep {
   id: string; label: string; completed: boolean; requirements: GuideRequirement[];
 }
+export interface GuideProgress {
+  label: string;
+  detail: string;
+  tone: 'success' | 'waiting' | 'info' | 'danger' | 'neutral';
+}
+export interface GuideChapterProgress extends GuideProgress {
+  chapter: number;
+}
 export interface GuidePath {
+  timingActivityId?:string|null;
   id: string; label: string; state: GuideState; currentStep: string; instruction: string;
   responsible: string; waitingFor: string | null; requirements: GuideRequirement[];
   steps: GuideStep[]; canContinue: boolean; canOperate: boolean;
@@ -16,6 +25,10 @@ export interface GuidePath {
   waitingSince: string | null; dueAt: string | null;
   delivery: { receivedAt: string | null; url: string; label: string } | null;
   blockingReasons: string[];
+  /** Derived from the same saved facts as the guide, never a separate stored status. */
+  progress?: GuideProgress;
+  chapters?: GuideChapterProgress[];
+  preparationTask?: 'contact' | 'schedules' | 'documents' | 'extraction_schedule';
 }
 export interface FinalPackageGate {
   requirements: GuideRequirement[]; canPrepare: boolean; prepared: boolean;
@@ -23,6 +36,7 @@ export interface FinalPackageGate {
   configurationSource: 'service_configuration' | 'persisted_workspace' | 'unconfirmed';
 }
 export interface ProjectGuide {
+  planning?: import('./projectPlanning.js').ProjectPlanning;
   currentPath: string | null; position: string; nextMilestone: string;
   paths: GuidePath[]; finalPackage: FinalPackageGate;
   mode: 'operate' | 'supervise'; editable: boolean;

@@ -1,0 +1,101 @@
+git diff --stat
+ frontend/src/admin/AdminConfiguration.tsx    |   3 +-
+ frontend/src/proyectos/OperationHomePage.tsx |   2 +-
+ frontend/src/proyectos/ProjectGuide.tsx      | 153 ++++++++++++---------------
+ frontend/src/proyectos/ProjectPortfolio.tsx  |  75 +++++--------
+ frontend/src/proyectos/projectGuide.test.tsx |  50 +++++++++
+ frontend/src/rrpp/RrppIcons.tsx              |   1 +
+ scripts/project-guide-qa-server.ts           |  54 +++++++++-
+ server/db/migrations/meta/_journal.json      |   7 ++
+ server/db/schema/index.ts                    |   1 +
+ server/helpers/auditLog.ts                   |   4 +
+ server/helpers/authorFinalReview.ts          |   4 +-
+ server/helpers/authorPortal.ts               |   8 +-
+ server/helpers/calidad.ts                    |   4 +-
+ server/helpers/correccionSla.ts              |  11 +-
+ server/helpers/correcciones.ts               |   4 +-
+ server/helpers/diseno.ts                     |  12 ++-
+ server/helpers/disenoSla.ts                  |   7 +-
+ server/helpers/edicionSla.ts                 |  42 +++-----
+ server/helpers/editorialInterventions.ts     |   6 +-
+ server/helpers/editorialReview.ts            |   5 +-
+ server/helpers/finalPackage.ts               |  15 ++-
+ server/helpers/performance.ts                |  18 +---
+ server/helpers/preparacionInicial.ts         |   4 +-
+ server/helpers/projectExperiences.ts         |  20 ++--
+ server/helpers/projectGuide.ts               |  23 +++-
+ server/helpers/validaciones.ts               |   4 +-
+ server/modules/admin/routes.ts               |  24 ++++-
+ shared/operationHome.ts                      |   2 +-
+ shared/projectGuide.ts                       |  13 +++
+ shared/projectPortfolio.ts                   |   1 +
+ tests/edicionSla.test.ts                     |  14 ++-
+ tests/editorialChief.test.ts                 |   4 +-
+ tests/editorialIndicadores.test.ts           |   8 +-
+ tests/helpers/db.ts                          |   2 +
+ tests/projectGuide.test.ts                   |  73 ++++++++++++-
+ 35 files changed, 444 insertions(+), 234 deletions(-)
+
+git status --short
+ M frontend/src/admin/AdminConfiguration.tsx
+ M frontend/src/proyectos/OperationHomePage.tsx
+ M frontend/src/proyectos/ProjectGuide.tsx
+ M frontend/src/proyectos/ProjectPortfolio.tsx
+ M frontend/src/proyectos/projectGuide.test.tsx
+ M frontend/src/rrpp/RrppIcons.tsx
+ M scripts/project-guide-qa-server.ts
+ M server/db/migrations/meta/_journal.json
+ M server/db/schema/index.ts
+ M server/helpers/auditLog.ts
+ M server/helpers/authorFinalReview.ts
+ M server/helpers/authorPortal.ts
+ M server/helpers/calidad.ts
+ M server/helpers/correccionSla.ts
+ M server/helpers/correcciones.ts
+ M server/helpers/diseno.ts
+ M server/helpers/disenoSla.ts
+ M server/helpers/edicionSla.ts
+ M server/helpers/editorialInterventions.ts
+ M server/helpers/editorialReview.ts
+ M server/helpers/finalPackage.ts
+ M server/helpers/performance.ts
+ M server/helpers/preparacionInicial.ts
+ M server/helpers/projectExperiences.ts
+ M server/helpers/projectGuide.ts
+ M server/helpers/validaciones.ts
+ M server/modules/admin/routes.ts
+ M shared/operationHome.ts
+ M shared/projectGuide.ts
+ M shared/projectPortfolio.ts
+ M tests/edicionSla.test.ts
+ M tests/editorialChief.test.ts
+ M tests/editorialIndicadores.test.ts
+ M tests/helpers/db.ts
+ M tests/projectGuide.test.ts
+?? docs/arquitectura/motor-planificacion-temporal.md
+?? docs/evidencias/preparation-processes/
+?? docs/evidencias/project-planning/
+?? docs/evidencias/project-portfolio/
+?? docs/evidencias/project-process-map/
+?? frontend/src/admin/PlanningConfiguration.tsx
+?? frontend/src/admin/planningConfiguration.css
+?? frontend/src/proyectos/ProjectPlanning.tsx
+?? frontend/src/proyectos/ProjectProcessMap.tsx
+?? frontend/src/proyectos/ProjectProgress.tsx
+?? frontend/src/proyectos/projectPlanning.css
+?? frontend/src/proyectos/projectPortfolio.css
+?? frontend/src/proyectos/projectProcessMap.css
+?? scripts/planning-focused-tests.mjs
+?? scripts/preparation-processes-browser-qa.mjs
+?? scripts/project-planning-browser-qa.mjs
+?? scripts/project-portfolio-browser-qa.mjs
+?? scripts/project-process-map-browser-qa.mjs
+?? server/db/migrations/0110_thankful_scrambler.sql
+?? server/db/migrations/meta/0110_snapshot.json
+?? server/db/schema/projectPlanning.ts
+?? server/helpers/planning/
+?? server/helpers/preparationPaths.ts
+?? server/helpers/projectProgress.ts
+?? shared/projectPlanning.ts
+?? tests/projectPlanning.integration.test.ts
+?? tests/projectPlanning.test.ts

@@ -1,3 +1,4 @@
+import { INITIAL_PREPARATION_DOCUMENTS } from '../../shared/preparationDocuments.js';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { capitulos, contratosCorreccion, correcciones, decisiones, direccionesCreativas, disenoVersiones, disenos, fichaCalidadFases, proyectos, workItems, solicitudesArea } from '../db/schema/index.js';
@@ -65,7 +66,8 @@ export async function obtenerColaTrabajoEspecialista(actorId:string,f:FiltrosMiT
     if(ws?.legacy||ws?.status==='ERROR'&&ws.canRetry)add('preparacion-drive','preparacion_inicial',ws.legacy?'Configurar espacio documental':'Reintentar espacio documental',ws.legacy?'Preparación de un proyecto anterior a la configuración automática':'Completar la estructura documental conservando lo ya creado',{ctaLabel:ws.legacy?'Configurar':'Reintentar'});
     else if(ws?.status==='ERROR')add('preparacion-drive-sistema','preparacion_inicial','Pendiente de configuración del sistema',ws.message??'El espacio documental requiere revisión administrativa',{estado:'esperando',waitingOn:ws.lastErrorCode==='CRUDO_SUBTYPE_REQUIRED'?'Jefatura':'Dirección',ctaLabel:null});
     if(!preparacion.reunionOperativaRealizada)add('preparacion-reunion','preparacion_inicial',preparacion.reunionOperativaFecha?'Registrar reunión operativa':'Programar reunión operativa','Reunión, grabación, transcripción, minuta y cronograma',{fecha:preparacion.reunionOperativaFecha,ctaLabel:'Continuar preparación'});
-    if(preparacion.reunionOperativaRealizada&&(!preparacion.grabacionUrl||!preparacion.transcripcionUrl||!preparacion.minutaUrl||!preparacion.cronogramaUrl))add('preparacion-documentos','preparacion_inicial','Completar documentos de preparación','Registrar grabación, transcripción, minuta y cronograma',{ctaLabel:'Continuar preparación'});
+    const hasLaterWork=allWork.some(w=>!['intake_rrpp','asignacion_especialista','preparacion_inicial'].includes(w.tipo));
+    if(!hasLaterWork&&INITIAL_PREPARATION_DOCUMENTS.some(d=>!preparacion[d.field]))add('preparacion-documentos','preparacion_inicial','Completar archivos iniciales','Importar desde Drive o subir los siete archivos iniciales a la raíz del proyecto',{ctaLabel:'Subir archivos',href:'/proyectos/'+p.id+'?proceso=organizar_documentos'});
     for(const ctx of activaciones.get(p.id)??[]) {
       if(ctx.solicitud || !ctx.legacy)for(const wi of allWork.filter(w=>w.tipo===ctx.tipo))handled.add(wi.id);
       if(ctx.solicitud?.estado==='requiere_informacion')add('area-responder:'+ctx.solicitud.id,ctx.tipo,'Responder información a RRPP','RRPP necesita información adicional para activar el proceso',{href:'/?vista=solicitudes&request='+ctx.solicitud.id,ctaLabel:'Responder',source:{tipo:'solicitud',id:ctx.solicitud.id,businessKey:ctx.tipo}});

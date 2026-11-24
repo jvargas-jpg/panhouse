@@ -1,0 +1,55 @@
+{
+  "database": "panhouse_meeting_live_qa_1795532065565",
+  "invitationMs": 320,
+  "removalMs": 324,
+  "events": [
+    "ready",
+    "change",
+    "change"
+  ],
+  "layout": [
+    {
+      "label": "desktop",
+      "viewport": 1920,
+      "pageWidth": 1920,
+      "contentWidth": 1649,
+      "contentScroll": 1649,
+      "heroHeight": 780,
+      "shelfBelowHero": true,
+      "tiles": 7
+    },
+    {
+      "label": "laptop",
+      "viewport": 1280,
+      "pageWidth": 1280,
+      "contentWidth": 1009,
+      "contentScroll": 1009,
+      "heroHeight": 660,
+      "shelfBelowHero": true,
+      "tiles": 7
+    },
+    {
+      "label": "mobile",
+      "viewport": 390,
+      "pageWidth": 390,
+      "contentWidth": 390,
+      "contentScroll": 390,
+      "heroHeight": 730,
+      "shelfBelowHero": true,
+      "tiles": 7
+    }
+  ],
+  "checks": [
+    "Two isolated authenticated browser sessions",
+    "Real UI sends Meet to real backend",
+    "SSE delivers confirmed change",
+    "Author receives invitation inside the current project without reload",
+    "Parar removes invitation without reload",
+    "Continue enabled after confirmation",
+    "No workers or outbound mail",
+    "Seven owned projects in horizontal library",
+    "Library arrows scroll to more projects",
+    "Library cards open the corresponding project",
+    "Desktop, laptop and mobile without page overflow"
+  ]
+}

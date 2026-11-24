@@ -9,7 +9,9 @@ import { crearProyectoDePrueba, completarPreparacionDePrueba } from './helpers/f
 import { limpiarBaseDeDatos } from './helpers/db.js';
 import type { ProjectCommandCenter } from '../shared/projectCommandCenter.js';
 import { projectWorkflowFacts } from '../server/helpers/finalPackage.js';
-import { crearCapitulo, actualizarCapituloAutor } from '../server/helpers/capitulos.js';
+import { projectPlanning } from '../server/helpers/planning/projectPlan.js';
+import { projectGuide } from '../server/helpers/projectGuide.js';
+import { crearCapitulo, actualizarCapituloAutor, actualizarCapituloEditor } from '../server/helpers/capitulos.js';
 import { detectWorkflowDeliveries } from '../server/helpers/workflowDrive.js';
 import type { CorporateDriveOperation } from '../server/modules/integrations/google-drive/corporate.js';
 import type { StorageItem } from '../server/modules/integrations/google-drive/provider.js';
@@ -52,6 +54,42 @@ beforeEach(async()=>{
 });
 
 describe('Guía del proyecto: hechos y capacidades',()=>{
+ it('contacto, siete archivos iniciales y sesiones avanzan de forma independiente',async()=>{
+  const p=await fixture();
+  await db.insert(projectAssignments).values({proyectoId:p.id,tipo:'especialista',usuarioId:specialist,asignadoPorId:chief});
+  const tasks=async(actor=specialist)=>(await center(p.id,actor)).guide!.paths.filter(path=>path.preparationTask);
+  let paths=await tasks();
+  expect(paths.map(path=>path.label)).toEqual(['Primer contacto','Archivos iniciales del proyecto','Cronograma de extracciones']);
+  expect(paths.every(path=>path.state==='Disponible'&&path.canOperate)).toBe(true);
+  expect(paths.find(path=>path.preparationTask==='contact')?.dueAt).toBeTruthy();
+  expect(paths.filter(path=>path.preparationTask!=='contact').every(path=>path.dueAt===null)).toBe(true);
+  expect((await tasks(chief)).every(path=>!path.canOperate&&path.requiresAction)).toBe(true);
+  const save=async(payload:object)=>{const r=await call(specialist,'PATCH',`/proyectos/${p.id}/preparacion-inicial`,payload);expect(r.statusCode,r.body).toBe(200);};
+  await save({minutaUrl:'https://example.test/minuta',grabacionUrl:'https://example.test/operativa',resumenGeminiUrl:'https://example.test/gemini',diagnosticoLibroUrl:'https://example.test/libro',diagnosticoAutorUrl:'https://example.test/autor',cuadroRetosUrl:'https://example.test/retos'});
+  paths=await tasks();
+  expect(paths.find(path=>path.preparationTask==='documents')?.state).toBe('En curso');
+  expect(paths.filter(path=>path.preparationTask!=='documents').every(path=>path.state==='Disponible'&&path.canOperate)).toBe(true);
+  // Subir los archivos de cronograma (documents) y programar las fechas
+  // reales de las sesiones (extraction_schedule) son tareas independientes:
+  // completar una no completa ni afecta a la otra.
+  await save({cronogramaUrl:'https://example.test/cronograma'});
+  paths=await tasks();
+  expect(paths.find(path=>path.preparationTask==='documents')?.state).toBe('Completado');
+  expect(paths.find(path=>path.preparationTask==='documents')?.requirements).toHaveLength(7);
+  expect(paths.find(path=>path.preparationTask==='extraction_schedule')?.state).toBe('Disponible');
+  const sessions=await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,{sesiones:[{fechaHora:'2026-11-24T10:00:00-04:00',duracionMinutos:60}]});expect(sessions.statusCode,sessions.body).toBe(200);
+  paths=await tasks();
+  expect(paths.find(path=>path.preparationTask==='extraction_schedule')).toMatchObject({state:'Completado',canOperate:true,historicalReadOnly:false,requiresAction:false});
+  expect(paths.find(path=>path.preparationTask==='contact')).toMatchObject({state:'Disponible',canOperate:true});
+  await save({primerContactoEn:new Date().toISOString()});
+  expect((await tasks()).every(path=>path.state==='Completado'&&path.canOperate===(path.preparationTask==='extraction_schedule'))).toBe(true);
+  const appended=await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,{sesiones:[{fechaHora:'2026-11-25T11:30:00-04:00',duracionMinutos:90}]});
+  expect(appended.statusCode,appended.body).toBe(200);
+  const all=(await call(specialist,'GET',`/proyectos/${p.id}/extraccion`)).json().reuniones;
+  expect(all.map((s:{numero:number})=>s.numero)).toEqual([1,2]);
+  expect(all[0]).toEqual(sessions.json().reuniones[0]);
+  expect((await center(p.id)).guide!.paths.find(path=>path.id==='preparacion_inicial')?.canContinue).toBe(false);
+ });
  it('edita una reunión programada por ID y conserva las otras sesiones, números y asignación',async()=>{
   const p=await fixture();
   const created=await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,{sesiones:[{fechaHora:'2026-11-20T10:00:00-04:00',duracionMinutos:90},{fechaHora:'2026-11-21T11:00:00-04:00',duracionMinutos:60}]});
@@ -60,6 +98,7 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   // Reprogramar sigue disponible después de enviar la solicitud y asignar Editor.
   await call(specialist,'POST',`/proyectos/${p.id}/solicitar-editor`);
   expect((await call(chiefEditor,'PATCH',`/proyectos/${p.id}/editor`,{editorId:editor})).statusCode).toBe(200);
+  expect((await center(p.id)).guide!.paths.find(path=>path.preparationTask==='extraction_schedule')).toMatchObject({canOperate:true,historicalReadOnly:false});
   const endpoint=`/proyectos/${p.id}/extraccion/${first.id}`;
   const update=await call(specialist,'PATCH',endpoint,{fechaHora:'2026-11-23T15:30:00-04:00',duracionMinutos:120});
   expect(update.statusCode,update.body).toBe(200);
@@ -165,6 +204,10 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   expect(a.currentPath).toBe(b.currentPath); expect(a.position).toBe(b.position);
   const state=(g:typeof a)=>g.paths.map(({id,state,currentStep,responsible,waitingFor,requirements,requiresAction})=>({id,state,currentStep,responsible,waitingFor,requirements,requiresAction}));
   expect(state(a)).toEqual(state(b));
+  const data=await center(p.id),facts=await projectWorkflowFacts(p.id),clock=new Date('2026-11-23T12:00:00Z');
+  const specialistPlan=await projectGuide(p.id,data,{id:specialist,rol:'especialista'},{facts,now:clock});
+  const chiefPlan=await projectGuide(p.id,data,{id:chief,rol:'jefe_area'},{facts,now:clock});
+  expect(specialistPlan.planning).toEqual(chiefPlan.planning);
   expect(b.paths.every(p=>!p.canOperate && !p.canContinue)).toBe(true);
  });
  it('hechos agregados conservan fechas, capítulos y ámbito del proyecto',async()=>{
@@ -184,6 +227,7 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   expect((await call(specialist,'POST',`/proyectos/${p.id}/solicitar-editor`)).statusCode).toBe(201);
   let data=await center(p.id);
   expect(data.guide?.paths.find(p=>p.id==='edicion')).toMatchObject({waitingFor:'Jefatura de Edición',canContinue:false,canOperate:false});
+  expect(data.guide?.paths.find(p=>p.id==='edicion')?.progress).toMatchObject({label:'Esperando Editor',tone:'waiting'});
   expect(data.guide?.paths.some(p=>p.id!=='edicion'&&p.canOperate)).toBe(true);
   const inbox=await call(chiefEditor,'GET','/editores/asignaciones');
   expect(inbox.statusCode,inbox.body).toBe(200); expect(inbox.json().items.some((i:{projectId:string})=>i.projectId===p.id)).toBe(true);
@@ -192,6 +236,7 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   expect((await call(chiefEditor,'PATCH',`/proyectos/${p.id}/editor`,{editorId:editor})).statusCode).toBe(200);
   data=await center(p.id);
   expect(data.guide?.paths.find(p=>p.id==='edicion')?.waitingFor).toBe('Editor');
+  expect(data.guide?.paths.find(p=>p.id==='edicion')?.progress).toMatchObject({label:'Editor asignado',tone:'success'});
   expect((await center(p.id,chief)).guide?.paths.find(p=>p.id==='edicion')?.waitingFor).toBe('Editor');
   expect((await call(specialist,'GET','/especialistas/solicitudes?tab=resueltas')).json().solicitudes[0].outcome).toContain('Editor asignado');
  });
@@ -200,6 +245,7 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   await call(specialist,'POST',`/proyectos/${p.id}/solicitar-editor`);
   await call(chiefEditor,'PATCH',`/proyectos/${p.id}/editor`,{editorId:editor});
   const chapter=await crearCapitulo(p.id,1,editor);
+  await actualizarCapituloEditor(p.id,1,{fechaInicioEditor:'2026-11-02'},editor);
   const [work]=await db.select().from(workItems).where(eq(workItems.businessKey,'capitulo:'+chapter.id));
   const [ws]=await db.select().from(projectDriveWorkspaces).where(eq(projectDriveWorkspaces.projectId,p.id));
   const [integration]=await db.select().from(externalIntegrations).where(eq(externalIntegrations.id,ws!.integrationId));
@@ -211,8 +257,14 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
    validateConnection:async()=>({accountId:null,accountEmail:null}),createFolder:async()=>{throw Error('unexpected');},listFolders:async()=>[],deleteFileOrFolder:async()=>{},allocateFolderIds:async()=>[],shareFolder:async()=>{throw Error('unexpected');},listFolderPermissions:async()=>[],
   }});
   expect(await detectWorkflowDeliveries(operate)).toEqual({editorialReceived:0,correctionReceived:0});
+  const before=projectPlanning(await projectWorkflowFacts(p.id),new Date().toISOString()).activities.find(a=>a.id==='chapter:1:edit')!;
+  expect(before.completedAt).toBeNull();
   file.appProperties.panhouseProjectId=p.id;
   expect(await detectWorkflowDeliveries(operate)).toEqual({editorialReceived:1,correctionReceived:0});
+  const completedFacts=await projectWorkflowFacts(p.id),measured=projectPlanning(completedFacts,new Date().toISOString()).activities.find(a=>a.id==='chapter:1:edit')!;
+  expect(measured.completedAt).toBe(completedFacts.deliveries[0]!.submittedAt.toISOString());
+  expect(measured.activityGap).not.toBeNull();
+  expect(projectPlanning(completedFacts,'2027-06-01T12:00:00Z').activities.find(a=>a.id==='chapter:1:edit')!.activityGap).toBe(measured.activityGap);
   expect(await detectWorkflowDeliveries(operate)).toEqual({editorialReceived:0,correctionReceived:0});
   expect((await center(p.id)).guide?.paths.find(p=>p.id==='edicion')).toMatchObject({waitingFor:null,canOperate:true,currentStep:'Enviar capítulo 1 al Autor para feedback'});
   await actualizarCapituloAutor(p.id,1,{fechaEnvioAutor:new Date().toISOString().slice(0,10)},specialist);
@@ -294,10 +346,39 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   expect((await read()).json<OperationHome>().newAssignments.some(i=>i.id===p.id)).toBe(true);
   const [prep]=await db.select().from(preparacionesProyecto).where(eq(preparacionesProyecto.proyectoId,p.id));
   expect(prep?.recibidoEn??null).toBeNull();
+  expect((await center(p.id)).guide!.paths.find(p=>p.id==='preparacion_inicial')?.progress).toMatchObject({label:'Bienvenida',tone:'success'});
   const started=await call(specialist,'PATCH',`/proyectos/${p.id}/preparacion-inicial`,{recibidoEn:new Date().toISOString()});
   expect(started.statusCode,started.body).toBe(200);
+  expect((await center(p.id)).guide!.paths.find(p=>p.id==='preparacion_inicial')?.progress?.label).toBe('Crear carpetas');
   const after=(await read()).json<OperationHome>();
   expect(after.newAssignments.some(i=>i.id===p.id)).toBe(false);expect(after.actions.some(i=>i.project.id===p.id&&i.process.id==='preparacion_inicial')).toBe(true);
+ });
+ it('cada capítulo conserva su turno y el portafolio comparte los estados de entrega y feedback de la guía',async()=>{
+  const p=await fixture(true);
+  await call(specialist,'POST',`/proyectos/${p.id}/solicitar-editor`);
+  await call(chiefEditor,'PATCH',`/proyectos/${p.id}/editor`,{editorId:editor});
+  for(const numero of [1,2]) {
+   await crearCapitulo(p.id,numero,editor);
+   await actualizarCapituloEditor(p.id,numero,{fechaInicioEditor:'2026-11-18',fechaEntregaEditor:'2026-11-19'},editor);
+  }
+  const edition=async()=> (await center(p.id)).guide!.paths.find(p=>p.id==='edicion')!;
+  expect((await edition()).chapters).toMatchObject([
+   {chapter:1,label:'Editor entregó el capítulo 1',detail:'Pendiente de envío al Autor para revisión'},
+   {chapter:2,label:'Editor entregó el capítulo 2',detail:'Pendiente de envío al Autor para revisión'},
+  ]);
+  await actualizarCapituloAutor(p.id,1,{fechaEnvioAutor:'2026-11-20'},specialist);
+  await actualizarCapituloAutor(p.id,2,{fechaEnvioAutor:'2026-11-20',fechaRespuestaReal:'2026-11-21'},specialist);
+  const path=await edition();
+  expect(path.chapters).toMatchObject([
+   {chapter:1,label:'Editor envió el capítulo 1 al Autor',detail:'Esperando feedback del Autor',tone:'waiting'},
+   {chapter:2,label:'Autor devolvió el capítulo 2 con feedback',detail:'Esperando ajustes del Editor',tone:'waiting'},
+  ]);
+  expect(path.progress?.label).toBe('2 capítulos en seguimiento');
+  const portfolio=(await call(specialist,'GET','/proyectos/guia-portafolio')).json<GuidedPortfolio>();
+  const row=portfolio.items.find(i=>i.id===p.id)!;
+  expect(row.mainProcess?.chapters).toEqual(path.chapters);
+  expect(row.mainProcess?.progress).toEqual(path.progress);
+  expect((await center(p.id,chief)).guide!.paths.find(p=>p.id==='edicion')?.chapters).toEqual(path.chapters);
  });
  it('Inicio cuenta toda la cartera sin paginar, respeta ámbito y mantiene consultas constantes',async()=>{
   const firstProject=await fixture();
@@ -320,7 +401,7 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   await db.update(capitulos).set({fechaEntregaEditor:'2020-01-01',fechaEnvioAutor:'2020-01-02',fechaPautadaFeedback:'2020-01-05'}).where(eq(capitulos.proyectoId,p.id));
   const home=(await call(specialist,'GET','/proyectos/guia-inicio')).json<OperationHome>();
   expect(home.risks.some(r=>r.processId==='edicion'&&r.message.includes('Autor'))).toBe(true);
-  expect(home.waiting.find(w=>w.process.id==='edicion')).toMatchObject({overdue:true,process:{waitingFor:'Autor',waitingSince:'2020-01-02',dueAt:'2020-01-05'}});
+  expect(home.waiting.find(w=>w.process.id==='edicion')).toMatchObject({overdue:true,process:{waitingFor:'Autor',waitingSince:'2020-01-02',dueAt:'2020-01-05T04:00:00.000Z'}});
   expect(home.actions.some(a=>a.process.id==='edicion')).toBe(false);
  });
  it('Diseño ofrece el siguiente entregable y tres archivos recibidos no ocultan la espera de aprobación',async()=>{

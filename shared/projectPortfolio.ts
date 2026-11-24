@@ -1,5 +1,6 @@
 import type { GuidePath } from './projectGuide.js';
 export interface GuidedProjectSummary {
+ planning?: import('./projectPlanning.js').ProjectPlanning;
  id: string; title: string; authors: string; code: string; service: string;
  specialist: string | null; macroState: string;
  alert: string | null; overdue: boolean; dueAt: string | null; actionable: boolean;

@@ -3,7 +3,9 @@ export interface PreparacionProyecto {
   workspace?:ProjectWorkspaceSummary;
   recibidoEn: string | null; expedienteRevisadoEn: string | null; primerContactoEn: string | null;
   primerContactoDueAt: string | null; reunionOperativaFecha: string | null; reunionOperativaRealizada: boolean;
+  reunionOperativaMeetUrl: string | null; reunionOperativaEnviadaEn: string | null;
   grabacionUrl: string | null; transcripcionUrl: string | null; minutaUrl: string | null; cronogramaUrl: string | null;
+  resumenGeminiUrl: string | null; diagnosticoLibroUrl: string | null; diagnosticoAutorUrl: string | null; cuadroRetosUrl: string | null;
   // Escritura fantasma (EF): documentos adicionales, requeridos solo para ese servicio (ver projectGuide.ts).
   cronogramaEntrevistasEfUrl: string | null; estructuraPreliminaresUrl: string | null; solicitudInformacionAutorUrl: string | null; extraccionEnlaces: string[] | null;
   driveCarpetaUrl: string | null; driveEstado: 'no_configurado' | 'pendiente' | 'configurado' | 'error';

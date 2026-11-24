@@ -4,6 +4,8 @@ import type { Tx } from './tx.js';
 import { crearWorkItemSiNoExiste } from './workItems.js';
 import { plazoCapituloEditor } from './edicionSla.js';
 import { evaluateProjectGoals } from './monthlyGoalEvaluation.js';
+import { advanceDays, caracasDay } from './planning/calendar.js';
+import { ruleFor } from './planning/configuration.js';
 
 // Una instancia por capítulo; cada vuelta queda en auditoría. El contenedor
 // 'default' conserva la solicitud/asignación, nunca cuenta además del capítulo.
@@ -25,8 +27,8 @@ export async function sincronizarCapituloEditorial(tx: Tx, capituloId: string, e
   const estado = bloqueoAbierto ? 'bloqueado' : vuelve || legacyFeedback ? 'en_progreso' : entrega || (!prev && c.fechaEntregaEditor) ? 'completado' : prev?.estado ?? (p?.editorId ? 'en_progreso' : 'pendiente');
   await tx.update(workItems).set({ estado,
     fechaInicioReal: feedbackCycle ? c.fechaRespuestaReal : c.fechaInicioEditor,
-    // El manual no fija SLA de aplicación de feedback. No fabricar otro.
-    fechaFinPautada: feedbackCycle ? (vuelve?null:prev?.fechaFinPautada??null) : c.fechaInicioEditor ? plazoCapituloEditor(c.fechaInicioEditor) : null,
+    // Presupuesto operativo del Excel: aplicación de feedback independiente de la edición inicial.
+    fechaFinPautada: feedbackCycle&&c.fechaRespuestaReal ? caracasDay(advanceDays(c.fechaRespuestaReal,ruleFor('chapter_apply').duration,ruleFor('chapter_apply').calendar)) : c.fechaInicioEditor ? plazoCapituloEditor(c.fechaInicioEditor) : null,
     fechaFinReal: vuelve ? null : entrega ? c.fechaEntregaEditor : prev?.fechaFinReal ?? c.fechaEntregaEditor,
   }).where(eq(workItems.id, id));
   await evaluateProjectGoals(tx,c.proyectoId);

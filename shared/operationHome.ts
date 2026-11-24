@@ -2,7 +2,7 @@ import type { GuidePath } from './projectGuide.js';
 import type { CapacidadJefatura } from './jefatura.js';
 import type { GuidedProjectSummary } from './projectPortfolio.js';
 export interface OperationItem {
- project: Pick<GuidedProjectSummary,'id'|'title'|'authors'|'code'|'service'|'specialist'>;
+ project: Pick<GuidedProjectSummary,'id'|'title'|'authors'|'code'|'service'|'specialist'|'planning'>;
  process: GuidePath; reason: string; overdue: boolean; availableElsewhere: number;
 }
 export interface OperationHome {

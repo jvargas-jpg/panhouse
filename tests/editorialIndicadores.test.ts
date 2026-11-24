@@ -108,7 +108,7 @@ describe('Indicadores de Edición', () => {
     expect(data.kpis.overdueInterventions.value).toBe(0);
   });
 
-  it('SLA honesto: a tiempo vs tarde, excluye ciclos sin plazo aplicable (aplicación de feedback) del denominador', async () => {
+  it('SLA a tiempo vs tarde incluye aplicación de feedback con su nuevo presupuesto operativo', async () => {
     const a = await proyectoConEditor();
     const due = plazoCapituloEditor('2026-10-01');
 
@@ -118,7 +118,7 @@ describe('Indicadores de Edición', () => {
     await crearCapitulo(a.p.id, 2, a.editor.id); // tarde
     await actualizarCapituloEditor(a.p.id, 2, { fechaInicioEditor: '2026-10-01', fechaEntregaEditor: addDays(due, 6) }, a.editor.id);
 
-    await crearCapitulo(a.p.id, 3, a.editor.id); // ciclo de feedback: sin SLA definido para aplicar feedback
+    await crearCapitulo(a.p.id, 3, a.editor.id); // Aplicación de feedback: 1 día operativo del Excel.
     await actualizarCapituloEditor(a.p.id, 3, { fechaInicioEditor: '2026-10-01', fechaEntregaEditor: due }, a.editor.id);
     await actualizarCapituloAutor(a.p.id, 3, { fechaEnvioAutor: due, fechaRespuestaReal: addDays(due, 3) }, a.specialist.id);
     await actualizarCapituloEditor(a.p.id, 3, { fechaEntregaEditor: addDays(due, 7) }, a.editor.id);
@@ -126,8 +126,8 @@ describe('Indicadores de Edición', () => {
     const data = await obtenerIndicadoresEdicion({ preset: 'este-mes' }, now);
     const editor = data.editors.find(e => e.id === a.editor.id)!;
     expect(editor.entregasCompletadas).toBe(3);
-    expect(editor.slaMuestras).toBe(2);
-    expect(editor.slaPct).toBe(50);
+    expect(editor.slaMuestras).toBe(3);
+    expect(editor.slaPct).toBe(33.3);
 
     const cycle = data.cycleTimes.find(c => c.tipo === 'chapter')!;
     expect(cycle.muestras).toBe(3);

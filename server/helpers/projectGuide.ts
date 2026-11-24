@@ -9,6 +9,12 @@ import type { getProjectFinancialStatus } from './estadoFinanciero.js';
 import { editorialInterventions, EDITORIAL_RESPONSIBLE } from './editorialChief.js';
 import { evaluarGateMomentoReunionCreativa } from './gates.js';
 import { requiereEditorParaExtracciones, tieneProcesosPosterioresALaPreparacion } from './preparacionWorkflow.js';
+import { chapterProgress, pathProgress } from './projectProgress.js';
+import { preparationPaths } from './preparationPaths.js';
+import { projectPlanning, type PolicyMap } from './planning/projectPlan.js';
+import { policiesFromRows } from './planning/policies.js';
+import { stageTimingId } from './planning/stageTiming.js';
+import { INITIAL_PREPARATION_DOCUMENTS } from '../../shared/preparationDocuments.js';
 
 // Escritura Fantasma (EF): reuniones de extracción, sub-paso de Preparación
 // Inicial antes de poder solicitar Editor. Otros servicios (EEC, etc.) no
@@ -40,7 +46,7 @@ export function guideProcesses(f: WorkflowFacts, activations: ContextoActivacion
    action:owner?{kind:'abrir',label:'Completar este paso'}:null};
  });
 }
-export async function projectGuide(id: string, data: Context, actor: { id: string; rol: Rol }, known: { facts?: WorkflowFacts; editorial?: Awaited<ReturnType<typeof editorialInterventions>>; financial?: Awaited<ReturnType<typeof getProjectFinancialStatus>> } = {}): Promise<ProjectGuide> {
+export async function projectGuide(id: string, data: Context, actor: { id: string; rol: Rol }, known: { facts?: WorkflowFacts; editorial?: Awaited<ReturnType<typeof editorialInterventions>>; financial?: Awaited<ReturnType<typeof getProjectFinancialStatus>>; policies?:PolicyMap; now?:Date } = {}): Promise<ProjectGuide> {
  const facts = known.facts ?? await projectWorkflowFacts(id);
  const [editorial, finalPackage] = await Promise.all([known.editorial ?? editorialInterventions(undefined, id), finalPackageGate(id, db, facts, known.financial)]);
  const requests=facts.requests, contracts=facts.contracts;
@@ -66,8 +72,7 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
  // siguen existiendo (no se borran datos), solo dejaron de exigirse aquí.
  const preparation = [
   step('contacto', 'Primer contacto', [req('contact','Primer contacto realizado',p.primerContactoEn,'preparaciones_proyecto')]),
-  step('documentos', 'Organizar documentos', [req('minutaUrl','Minuta operativa',p.minutaUrl,'preparaciones_proyecto'),req('cronogramaUrl','Cronograma general',p.cronogramaUrl,'preparaciones_proyecto'),
-   ...(requiereExtraccion ? [req('cronogramaEntrevistasEfUrl','Cronograma de entrevistas para EF',p.cronogramaEntrevistasEfUrl,'preparaciones_proyecto'),req('estructuraPreliminaresUrl','Estructura de preliminares',p.estructuraPreliminaresUrl,'preparaciones_proyecto'),req('solicitudInformacionAutorUrl','Solicitud de información para "Sobre el autor"',p.solicitudInformacionAutorUrl,'preparaciones_proyecto')] : [])]),
+  step('documentos', 'Archivos iniciales del proyecto', INITIAL_PREPARATION_DOCUMENTS.map(d=>req(d.field,d.label,p[d.field],'preparaciones_proyecto'))),
   ...(requiereExtraccion || facts.serviceCode==='EF' && extraccion.length>0 ? [
    step('reuniones_extraccion', 'Cronograma de extracciones', [req('extraction-meetings','Al menos una sesión de extracción programada',extraccion.length>0,'reuniones_extraccion')]),
    ...(requiereEditorExtraccion ? [step('editor_extraccion', 'Solicitar Editor', [req('extraction-editor','Editor asignado por Jefatura de Edición',editorAsignado,'project_assignments / proyectos')])] : []),
@@ -139,7 +144,7 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
     waiting = responsible === 'autor' ? 'Autor' : responsible === 'editor' ? 'Editor' : null;
     if(chapter)waiting=null;
     canAct = !!chapter || responsible === 'especialista' || !current;
-    currentStep = chapter ? `Enviar capítulo ${chapter.numero} al Autor para feedback` : current?.state === 'Esperando autor' ? 'Esperando feedback del Autor' : current?.label ?? 'Coordinar estructura y extracciones';
+    currentStep = chapter ? `Enviar capítulo ${chapter.numero} al Autor para feedback` : current?.state === 'Esperando autor' ? `Esperando feedback del Autor${current.chapter ? ` · Capítulo ${current.chapter}` : ''}` : current?.state === 'Requiere ajustes' && current.chapter ? `Autor devolvió el capítulo ${current.chapter} con feedback · Esperando al Editor` : current?.label ?? 'Coordinar estructura y extracciones';
     instruction = chapter ? 'La entrega editorial está registrada. Envía el capítulo al Autor; no es necesario marcar otra recepción.' : current ? `${current.editor ?? 'Editor asignado'} · ${current.state}. ${waiting ? 'Puedes trabajar otro proceso mientras esperas.' : 'Continúa la coordinación editorial correspondiente.'}` : 'Coordina estructura, extracciones y capítulos según la modalidad contratada.';
     complete = !!facts.p.fechaFeedbackTripa && editorial.every(i=>i.state === 'Completadas');
     const waitingChapter=facts.chapters.find(c=>c.fechaEnvioAutor&&!c.fechaRespuestaReal);
@@ -284,15 +289,27 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
    historicalReadOnly: unsafeHistory || !editable || complete && process.tipo !== 'preparacion_inicial',
    editWarning: unsafeHistory ? 'Este cambio puede afectar procesos posteriores. Los datos sensibles quedan de solo lectura porque no existe invalidación automática segura.' : null });
  }
+ for(const path of paths) {
+  if(path.id==='edicion')path.chapters=chapterProgress(editorial);
+  path.progress=pathProgress(path,p);
+ }
+ const preparationPath=paths.find(path=>path.id==='preparacion_inicial');
+ if(preparationPath)paths.splice(paths.indexOf(preparationPath)+1,0,...preparationPaths(preparationPath,p,editable,downstream));
  // Main production line follows editorial progress, never the viewer's action queue.
- const active = !specialist?undefined:paths.find(p=>p.id==='preparacion_inicial' && p.state!=='Completado' && !downstream) ?? paths.find(p=>p.id!=='preparacion_inicial'&&p.state!=='Completado');
+ const active = !specialist?undefined:paths.find(p=>p.id==='preparacion_inicial' && p.state!=='Completado' && !downstream) ?? paths.find(p=>p.id!=='preparacion_inicial'&&!p.preparationTask&&p.state!=='Completado');
  const supervisionActions:ProjectGuide['supervisionActions']=!['culminado','retirado'].includes(facts.p.estado)?[
   ...(!specialist&&facts.p.notificadoJefatura?[{id:id+':specialist',processId:null,label:'Asignar Especialista para comenzar la gestión',href:'/?vista=asignaciones&proyecto='+id,kind:'assignment' as const}]:[]),
   ...paths.filter(p=>p.waitingFor==='Jefatura'&&['calidad','validacion_cubierta'].includes(p.id)).map(p=>({id:id+':'+p.id,processId:p.id,label:'Asignar Validador · '+p.label,href:'/proyectos/'+id+'?proceso='+p.id,kind:'assignment' as const})),
   ...facts.decisions.filter(d=>['pendiente','en_revision'].includes(d.status)).map(d=>({id:d.id,processId:d.originCorreccionId?'correccion':'calidad',label:d.subject,href:'/?vista=decisiones&decision='+d.id,kind:'decision' as const})),
  ]:[];
- return { paths, finalPackage, supervisionActions,
-  priorityAction:paths.find(p=>p.canOperate)?.id??null, requiresUserAction:paths.some(p=>p.canOperate),
+ const planning=projectPlanning(facts,(known.now??new Date()).toISOString(),known.policies??policiesFromRows(facts.policyVersions));
+ for(const path of paths){
+  path.timingActivityId=stageTimingId(path,planning);
+  const clock=planning.activities.filter(a=>a.processId===path.id&&!['completed','future'].includes(a.state)).sort((a,b)=>Number(b.responsibleActor===path.waitingFor)-Number(a.responsibleActor===path.waitingFor)||Number(b.isLate)-Number(a.isLate))[0];
+  if(clock?.dueAt)path.dueAt=clock.dueAt;
+ }
+ return { paths, finalPackage, supervisionActions, planning,
+  priorityAction:paths.find(p=>p.canOperate&&p.requiresAction)?.id??null, requiresUserAction:paths.some(p=>p.canOperate&&p.requiresAction),
   waitingOn:paths.filter(p=>p.waitingFor).map(p=>({processId:p.id,actor:p.waitingFor!})),
   availableProcesses:paths.filter(p=>p.requiresAction).map(p=>p.id), blockedProcesses:paths.filter(p=>p.state==='Bloqueado').map(p=>p.id),
   activeProcesses:paths.filter(p=>['En curso','Esperando tercero'].includes(p.state)).map(p=>p.id),

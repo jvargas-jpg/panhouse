@@ -112,7 +112,9 @@ export async function assignValidator(id: string, validatorId: string, dueAt: st
   validationEnsure(user, 'Validador activo no encontrado', 400);
   const result = await asignarConHistorial(tx, { proyectoId: c.p.id, workItemId: c.q.workItemId, tipo: 'validador', usuarioId: validatorId, asignadoPorId: actor.id });
   if (!result.cambio) return { ok: true };
-  await saveValidationRound(tx, c, { dueAt: dueAt ? new Date(dueAt) : c.q.dueAt, iniciadoEn: null, iniciadoPorId: null, commentsUpload: null });
+  const {automaticDeadline}=await import('./planning/deadlines.js');
+  const automatic=c.isCover?null:await automaticDeadline(tx,c.p.id,c.q.numeroFase>=3?'final_review':'quality',new Date().toISOString());
+  await saveValidationRound(tx, c, { dueAt: dueAt ? new Date(dueAt) : c.q.dueAt??automatic, iniciadoEn: null, iniciadoPorId: null, commentsUpload: null });
   await validationEvent(tx, c, actor.id, 'VALIDADOR_ASIGNADO', { validador: user.nombre, validatorId, assignmentId: result.asignacionId, anterior: result.anteriorUsuarioId });
   await notice(tx, c.p.id, 'validador', validatorId, `Te asignaron como Validador: ${contextLabel(c)}.`, `/?validacion=${id}`);
   await notice(tx, c.p.id, 'especialista', await obtenerEspecialistaActual(c.p.id, c.p.especialistaId, tx), `${user.nombre} fue asignado como Validador para ${contextLabel(c)}.`, `/proyectos/${c.p.id}?proceso=${c.isCover ? 'validacion_cubierta' : 'calidad'}`);

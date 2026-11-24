@@ -1,3 +1,5 @@
+import { advanceDays } from './planning/calendar.js';
+import { ruleFor, AUXILIARY_DURATIONS } from './planning/configuration.js';
 export const ALCANCES_CORRECCION = ['tripa_completa', 'preliminares', 'cubierta_extendida'] as const;
 
 export type AlcanceCorreccion = (typeof ALCANCES_CORRECCION)[number];
@@ -13,9 +15,9 @@ export type AlcanceCorreccion = (typeof ALCANCES_CORRECCION)[number];
 // perdía la mitad del plazo real. 1 día continuo = 24h exactas, 5 días
 // continuos = 120h exactas; 0.5 día = 12h exactas, sin redondeo.
 export const HORAS_CONTINUAS_POR_ALCANCE: Record<AlcanceCorreccion, number> = {
-  tripa_completa: 120,
-  preliminares: 12,
-  cubierta_extendida: 12,
+  tripa_completa: ruleFor('correction').duration*24,
+  preliminares: AUXILIARY_DURATIONS.correctionShort*24,
+  cubierta_extendida: AUXILIARY_DURATIONS.correctionShort*24,
 };
 
 // Manual del Especialista — actualización "Proceso de Corrección -
@@ -39,8 +41,7 @@ export function requiereRevisionPreviaPorPaginas(paginas: number | null | undefi
 // server/db/schema/correcciones.ts) precisamente para poder cargar esta
 // precisión sin redondear.
 export function sumarHorasContinuas(instanteIso: string, horas: number): string {
-  const instante = new Date(instanteIso);
-  return new Date(instante.getTime() + horas * 60 * 60 * 1000).toISOString();
+  return advanceDays(instanteIso,horas/24,'CALENDAR_DAYS');
 }
 
 // `instanteAsignacion`: el momento REAL de la asignación formal

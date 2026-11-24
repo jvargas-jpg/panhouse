@@ -3,35 +3,26 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMe } from '../auth/useAuth';
 import { authorGet, authorPost, dateLabel, deadlineLabel, decisionLabel, type Approval, type AuthorDocument, type AuthorProject, type AuthorRequest, type AuthorNotification, type AuthorMeeting } from './authorPortalApi';
+import { AuthorHomeShowcase } from './AuthorHomeShowcase';
 const stages=['Ingreso','Producción','Corrección','Diseño','Validación','Preparación final','Publicación'];
-function usePortal<T>(path:string){const {data:user}=useMe();return useQuery({queryKey:['author-portal',user?.id,path],queryFn:()=>authorGet<T>(path),refetchInterval:30000});}
+function usePortal<T>(path:string,refetchInterval=30000){const {data:user}=useMe();return useQuery({queryKey:['author-portal',user?.id,path],queryFn:()=>authorGet<T>(path),refetchInterval});}
 function Surface({children}:{children:ReactNode}){return <section className="ap-card">{children}</section>;}
 function QueryState({query,children}:{query:{isPending:boolean;isError:boolean;error:Error|null;refetch:()=>unknown};children:ReactNode}){return query.isPending?<p role="status">Consultando tu portal…</p>:query.isError?<Surface><p role="alert">{query.error?.message}</p><button className="ap-secondary" onClick={()=>query.refetch()}>Volver a intentar</button></Surface>:<>{children}</>;}
 function Empty({children}:{children:ReactNode}){return <div className="ap-empty"><span aria-hidden="true">✓</span><p>{children}</p></div>;}
 export function ApprovalCard({approval:a}:{approval:Approval}){return <article className="ap-card ap-approval"><div><span className={'ap-badge '+a.status}>{decisionLabel(a.status)}</span><h3>{a.title}</h3><p>{a.projectTitle??'Tu proyecto editorial'}</p><p className="ap-version">{a.documents.map(d=>d.title+' · '+d.version).join(' / ')}</p><small>Solicitada el {dateLabel(a.requestedAt)}</small><p className={a.overdueDays?'ap-late':'ap-muted'}>{a.status==='pending'?deadlineLabel(a):`Decisión registrada el ${dateLabel(a.decidedAt)}`}</p></div><Link className={a.status==='pending'?'ap-primary':'ap-secondary'} to={'/autor/aprobaciones/'+a.id}>{a.status==='pending'?'Revisar':'Ver decisión'} →</Link></article>;}
 function ProjectCard({project:p}:{project:AuthorProject}){return <Link className="ap-card ap-project" to={'/autor/proyectos/'+p.id}><span className="ap-eyebrow">{p.service}</span><h3>{p.title??'Tu nuevo libro'}</h3><span className="ap-badge">{p.status} · {p.stageLabel}</span><div className="ap-progress" role="progressbar" aria-label="Recorrido editorial" aria-valuenow={p.stage} aria-valuemin={0} aria-valuemax={6}><div style={{width:(p.stage/6)*100+'%'}}/></div><p>Próximo hito: {p.nextMilestone}</p><strong>Ver mi proyecto →</strong></Link>;}
-// Portada destacada del libro más reciente en curso — igual a como una
-// plataforma de streaming abre con el título que estás viendo, antes de
-// listar el resto del catálogo. El estado y la etapa son los mismos que ya
-// calcula authorProjects() a partir del work_item real del Especialista
-// (ver PORTAL_STAGES/workStage en server/helpers/authorPortal.ts) — no es
-// un valor aparte, por eso queda "sincronizado" sin trabajo adicional.
-function ApHero({project:p}:{project:AuthorProject}){
- return <section className="ap-hero">
-  <span className="ap-eyebrow">{p.service}</span>
-  <h1>{p.title??'Tu nuevo libro'}</h1>
-  <div className="ap-hero-meta"><span className="ap-badge">{p.status}</span><span className="ap-badge">{p.stageLabel}</span>{p.specialist&&<span className="ap-badge">Especialista: {p.specialist}</span>}</div>
-  <div className="ap-progress" role="progressbar" aria-label="Recorrido editorial" aria-valuenow={p.stage} aria-valuemin={0} aria-valuemax={6}><div style={{width:(p.stage/6)*100+'%'}}/></div>
-  <p>Próximo hito: <strong>{p.nextMilestone}</strong></p>
-  <div className="ap-hero-cta"><Link className="ap-primary" to={'/autor/proyectos/'+p.id}>Ver mi proyecto →</Link></div>
- </section>;
-}
 function meetingDateLabel(iso:string|null){return iso?new Date(iso).toLocaleString('es-VE',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Caracas'}):'Por confirmar';}
-function MeetingCard({meeting:m}:{meeting:AuthorMeeting}){
+export function MeetingCard({meeting:m}:{meeting:AuthorMeeting}){
  const cache=useQueryClient(),[modo,setModo]=useState<''|'cambio'>(''),[fechaHora,setFechaHora]=useState(''),[motivo,setMotivo]=useState('');
  const invalidate=()=>cache.invalidateQueries({queryKey:['author-portal']});
  const responder=useMutation({mutationFn:(decision:'aceptada'|'rechazada')=>authorPost('/meetings/cambio/'+m.solicitudCambioId+'/responder',{decision}),onSuccess:invalidate});
  const solicitar=useMutation({mutationFn:()=>authorPost('/meetings/'+m.id+'/cambio',{fechaHora:new Date(fechaHora+':00-04:00').toISOString(),motivo:motivo||undefined}),onSuccess:()=>{setModo('');setMotivo('');invalidate();}});
+ if(m.kind==='operativa_inicial')return <article className="ap-card ap-meeting ap-meeting-initial">
+  <span className="ap-eyebrow">{m.projectTitle??'Tu proyecto editorial'}</span><h3>Tienes una reunión operativa inicial</h3>
+  <p>Tu Especialista compartió el enlace para reunirse contigo y dar inicio al proyecto.</p>
+  {m.fechaHora&&<p>{meetingDateLabel(m.fechaHora)}</p>}
+  {m.meetUrl&&<a className="ap-primary" href={m.meetUrl} target="_blank" rel="noopener noreferrer">Unirse a la reunión (Meet) ↗</a>}
+ </article>;
  return <article className="ap-card ap-meeting">
   <span className="ap-eyebrow">{m.projectTitle??'Tu proyecto editorial'}</span><h3>{meetingDateLabel(m.fechaHora)}</h3><p>{m.duracionMinutos?`Duración estimada: ${m.duracionMinutos} min`:'Duración por confirmar'}</p>
   {m.meetUrl?<a className="ap-primary" href={m.meetUrl} target="_blank" rel="noreferrer">Unirse a la reunión (Meet) ↗</a>:<p className="ap-muted">Tu Editor compartirá aquí el enlace de la reunión antes de la fecha.</p>}
@@ -44,20 +35,16 @@ export function AuthorHome(){
  const {data:user}=useMe(),projects=usePortal<{projects:AuthorProject[]}>('/projects'),approvals=usePortal<{approvals:Approval[]}>('/approvals'),meetings=usePortal<{meetings:AuthorMeeting[]}>('/meetings');
  const pending=approvals.data?.approvals.filter(a=>a.status==='pending')??[];
  const upcoming=meetings.data?.meetings??[];
+ const extractions=upcoming.filter(m=>m.kind!=='operativa_inicial');
  const all=projects.data?.projects??[];
- // El destacado es el libro en curso más reciente; si todos ya están
- // publicados/cerrados, se destaca el más reciente igual.
  const featured=all.find(p=>!['Publicado','Cerrado'].includes(p.status))??all[0];
- const others=all.filter(p=>p.id!==featured?.id);
- return <>
-  <header className="ap-page-heading"><span className="ap-eyebrow">TU HISTORIA AVANZA</span><h1>Hola, {user?.nombre.split(' ')[0]}</h1><p>Acompaña el recorrido de tu libro y encuentra aquí tu próxima acción.</p></header>
-  <QueryState query={projects}>
-   {featured?<ApHero project={featured}/>:<Empty>Bienvenido a PanHouse. Aquí llegarán los proyectos editoriales que tengas con nosotros.</Empty>}
-   {others.length>0&&<section className="ap-row-section"><h2>Tus otros libros</h2><div className="ap-row">{others.map(p=><div className="ap-row-card" key={p.id}><ProjectCard project={p}/></div>)}</div></section>}
-  </QueryState>
+ const otherInitial=upcoming.filter(m=>m.kind==='operativa_inicial'&&m.projectId!==featured?.id);
+ return <div className="ap-home"><QueryState query={projects}><AuthorHomeShowcase name={user?.nombre.split(' ')[0]??''} projects={all} meetings={upcoming} pendingApprovals={pending}>
+  {meetings.isError&&<p role="alert">No se pudieron actualizar tus reuniones. <button className="ap-text-button" onClick={()=>meetings.refetch()}>Volver a intentar</button></p>}
+  {otherInitial.map(m=><MeetingCard key={m.id} meeting={m}/>)}
   <section className="ap-attention"><div className="ap-section-heading"><div><h2>Requiere tu atención</h2><p>Las decisiones que ayudan a avanzar tu libro.</p></div><span className="ap-count">{pending.length}</span></div><QueryState query={approvals}>{pending.length?pending.map(a=><ApprovalCard key={a.id} approval={a}/>):<Empty>No tienes decisiones pendientes.</Empty>}</QueryState></section>
-  {upcoming.length>0&&<section><div className="ap-section-heading"><div><h2>Tus próximas reuniones</h2><p>Las sesiones que tu equipo editorial programó contigo.</p></div><span className="ap-count">{upcoming.length}</span></div>{upcoming.map(m=><MeetingCard key={m.id} meeting={m}/>)}</section>}
- </>;
+  {extractions.length>0&&<section><div className="ap-section-heading"><div><h2>Tus próximas reuniones</h2><p>Las sesiones que tu equipo editorial programó contigo.</p></div><span className="ap-count">{extractions.length}</span></div>{extractions.map(m=><MeetingCard key={m.id} meeting={m}/>)}</section>}
+ </AuthorHomeShowcase></QueryState></div>;
 }
 export function AuthorProjects(){const q=usePortal<{projects:AuthorProject[]}>('/projects');return <><header className="ap-page-heading"><h1>Mis proyectos</h1><p>Cada libro, su recorrido y tu próxima decisión.</p></header><QueryState query={q}><div className="ap-project-grid">{q.data?.projects.map(p=><ProjectCard key={p.id} project={p}/>)}</div>{!q.data?.projects.length&&<Empty>Aún no tienes proyectos disponibles.</Empty>}</QueryState></>;}
 function Documents({documents}:{documents:AuthorDocument[]}){return documents.length?<div className="ap-documents">{documents.map(d=><article className="ap-document" key={d.id}><span aria-hidden="true">▱</span><div><h3>{d.title}</h3><p>{d.version}{d.approved?' · Aprobado':''}{d.category==='entregable_final'?' · Entregable final':''}</p></div>{d.available===false?<span>Retirado</span>:<a className="ap-secondary" href={'/api/autor/documents/'+d.id+'/content'} target="_blank" rel="noreferrer">Abrir archivo ↗</a>}</article>)}</div>:<Empty>Aún no hay documentos disponibles para ti.</Empty>;}
@@ -84,8 +71,8 @@ export function AuthorEditorialApproval({approval:a,history=[]}:{approval:Approv
 }
 function RequestList({requests}:{requests:AuthorRequest[]}){return requests.length?<div className="ap-stack">{requests.map(r=><Surface key={r.id}><span className="ap-badge">{r.status==='pendiente'?'◷ Pendiente de revisión':r.status==='resuelta'?'✓ Pausa aprobada':'↩ Solicitud rechazada'}</span><h3>Solicitud de pausa · {r.reason}</h3><p>Enviada el {dateLabel(r.requestedAt)}</p><p>Inicio deseado: {dateLabel(r.start)} · Regreso estimado: {dateLabel(r.returnDate)}</p>{r.comment&&<p>{r.comment}</p>}{r.response&&<blockquote>{r.response}</blockquote>}{r.pausedAt&&<p>Pausa efectiva: {dateLabel(r.pausedAt)} · Reanudación: {r.resumedAt?dateLabel(r.resumedAt):'Pendiente'}</p>}</Surface>)}</div>:<Empty>No tienes solicitudes abiertas.</Empty>;}
 export function AuthorProjectDetail(){
- const {id}=useParams(),q=usePortal<{project:AuthorProject;approvals:Approval[];documents:AuthorDocument[];requests:AuthorRequest[]}>('/projects/'+id);const p=q.data?.project;
- return <><Link className="ap-back" to="/autor/proyectos">← Mis proyectos</Link><QueryState query={q}>{p&&<><header className="ap-page-heading"><span className="ap-eyebrow">{p.service}</span><h1>{p.title??'Tu nuevo libro'}</h1><span className="ap-badge">{p.status} · {p.stageLabel}</span></header><div className="ap-summary"><Surface><h2>Tu libro está en {p.stageLabel.toLowerCase()}</h2><p>Próximo hito: <strong>{p.nextMilestone}</strong></p><dl><div><dt>Inicio</dt><dd>{dateLabel(p.startDate??p.plannedStart)}</dd></div><div><dt>Fecha estimada</dt><dd>{dateLabel(p.estimatedDate)}</dd></div></dl></Surface><Surface><span className="ap-eyebrow">TU ESPECIALISTA</span><h2>{p.specialist??'Asignación en preparación'}</h2><p>Tu punto de contacto durante todo el recorrido editorial. Utiliza el canal acordado con tu equipo.</p><Link to="/autor/solicitudes" className="ap-secondary">Enviar una solicitud</Link></Surface></div><section><h2>El recorrido de tu libro</h2><ol className="ap-timeline">{stages.map((stage,i)=><li key={stage} className={i<p.stage?'done':i===p.stage?'current':''} aria-current={i===p.stage?'step':undefined}><span aria-hidden="true">{i<p.stage?'✓':i+1}</span><div><strong>{stage}</strong><small>{i<p.stage?'Completada':i===p.stage?'Etapa actual':'Próxima'}</small></div></li>)}</ol></section><section><h2>Tus aprobaciones</h2>{q.data?.approvals.length?<div className="ap-stack">{q.data.approvals.map(a=><ApprovalCard key={a.id} approval={a}/>)}</div>:<Empty>No tienes decisiones pendientes.</Empty>}</section><section><h2>Documentos</h2><Documents documents={q.data?.documents??[]}/></section><section><h2>Solicitudes</h2><RequestList requests={q.data?.requests??[]}/></section></>}</QueryState></>;
+ const {id}=useParams(),q=usePortal<{project:AuthorProject;approvals:Approval[];documents:AuthorDocument[];requests:AuthorRequest[];meetings:AuthorMeeting[]}>('/projects/'+id);const p=q.data?.project;
+ return <><Link className="ap-back" to="/autor/proyectos">← Mis proyectos</Link><QueryState query={q}>{p&&<><header className="ap-page-heading"><span className="ap-eyebrow">{p.service}</span><h1>{p.title??'Tu nuevo libro'}</h1><span className="ap-badge">{p.status} · {p.stageLabel}</span></header>{q.data?.meetings?.map(m=><MeetingCard key={(m.kind??'extraccion')+m.id} meeting={m}/>)}<div className="ap-summary"><Surface><h2>Tu libro está en {p.stageLabel.toLowerCase()}</h2><p>Próximo hito: <strong>{p.nextMilestone}</strong></p><dl><div><dt>Inicio</dt><dd>{dateLabel(p.startDate??p.plannedStart)}</dd></div><div><dt>Fecha estimada</dt><dd>{dateLabel(p.estimatedDate)}</dd></div></dl></Surface><Surface><span className="ap-eyebrow">TU ESPECIALISTA</span><h2>{p.specialist??'Asignación en preparación'}</h2><p>Tu punto de contacto durante todo el recorrido editorial. Utiliza el canal acordado con tu equipo.</p><Link to="/autor/solicitudes" className="ap-secondary">Enviar una solicitud</Link></Surface></div><section><h2>El recorrido de tu libro</h2><ol className="ap-timeline">{stages.map((stage,i)=><li key={stage} className={i<p.stage?'done':i===p.stage?'current':''} aria-current={i===p.stage?'step':undefined}><span aria-hidden="true">{i<p.stage?'✓':i+1}</span><div><strong>{stage}</strong><small>{i<p.stage?'Completada':i===p.stage?'Etapa actual':'Próxima'}</small></div></li>)}</ol></section><section><h2>Tus aprobaciones</h2>{q.data?.approvals.length?<div className="ap-stack">{q.data.approvals.map(a=><ApprovalCard key={a.id} approval={a}/>)}</div>:<Empty>No tienes decisiones pendientes.</Empty>}</section><section><h2>Documentos</h2><Documents documents={q.data?.documents??[]}/></section><section><h2>Solicitudes</h2><RequestList requests={q.data?.requests??[]}/></section></>}</QueryState></>;
 }
 export function AuthorApprovals(){const q=usePortal<{approvals:Approval[]}>('/approvals'),[history,setHistory]=useState(false);const rows=q.data?.approvals.filter(a=>history?a.status!=='pending':a.status==='pending')??[];const projects=[...new Set(rows.map(a=>a.projectId))];return <><header className="ap-page-heading"><h1>Aprobaciones</h1><p>Revisa cada entrega y conserva tus decisiones en un solo lugar.</p></header><div className="ap-tabs"><button aria-pressed={!history} onClick={()=>setHistory(false)}>Pendientes</button><button aria-pressed={history} onClick={()=>setHistory(true)}>Historial de decisiones</button></div><QueryState query={q}>{projects.map(p=><section key={p}><h2>{rows.find(a=>a.projectId===p)?.projectTitle??'Tu proyecto'}</h2><div className="ap-stack">{rows.filter(a=>a.projectId===p).map(a=><ApprovalCard key={a.id} approval={a}/>)}</div></section>)}{!rows.length&&<Empty>{history?'Aún no has registrado decisiones.':'No tienes decisiones pendientes.'}</Empty>}</QueryState></>;}
 export function AuthorApprovalDetail(){

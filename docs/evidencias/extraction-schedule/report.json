@@ -1,0 +1,30 @@
+{
+  "database": "panhouse_schedule_qa_1795533444342",
+  "checks": [
+    "Save first session keeps schedule editable after backend refetch",
+    "Single Continue below form",
+    "Append two more sessions",
+    "Continue blocked while unsaved dates exist",
+    "Edit first session without changing the others",
+    "Reload preserves dates, durations and numbering",
+    "Continue advances only when clicked",
+    "Desktop and mobile without horizontal overflow",
+    "Disposable database; no user project changes or outbound mail"
+  ],
+  "layout": [
+    {
+      "label": "desktop",
+      "pageWidth": 1440,
+      "detailWidth": 1107,
+      "detailScroll": 1107,
+      "continueBelowForm": true
+    },
+    {
+      "label": "mobile",
+      "pageWidth": 390,
+      "detailWidth": 360,
+      "detailScroll": 360,
+      "continueBelowForm": true
+    }
+  ]
+}

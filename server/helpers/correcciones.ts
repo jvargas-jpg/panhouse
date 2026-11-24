@@ -8,6 +8,7 @@ import { registrarEvento } from './auditLog.js';
 import {
   type AlcanceCorreccion,
   calcularDueAtCorreccion,
+  HORAS_CONTINUAS_POR_ALCANCE,
   type EstadoPlazoCorreccion,
   evaluarPlazoCorreccion,
   requiereRevisionPreviaPorPaginas,
@@ -185,7 +186,8 @@ export async function asignarCorrector(correccionId: string, datos: DatosAsignar
     // Instante real de la asignación (no solo la fecha) como base del
     // cálculo — ver el comentario de calcularDueAtCorreccion: un SLA de
     // 12h necesita saber la hora exacta, no solo el día.
-    const dueAt = new Date(calcularDueAtCorreccion(ahora.toISOString(), alcance));
+    const {automaticDeadline}=await import('./planning/deadlines.js');
+    const dueAt = await automaticDeadline(tx,correccion.proyectoId,'correction',ahora.toISOString(),alcance==='tripa_completa'?undefined:HORAS_CONTINUAS_POR_ALCANCE[alcance]/24);
 
     await tx
       .update(correcciones)

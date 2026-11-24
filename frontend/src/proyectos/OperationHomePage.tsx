@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import type { OperationHome, OperationItem } from '../../../shared/operationHome';
 import type { GuidedProjectSummary } from '../../../shared/projectPortfolio';
@@ -8,7 +8,6 @@ import { useMe } from '../auth/useAuth';
 import { CrmSidebarLayout } from '../layout/CrmSidebarLayout';
 import { SpecialistSidebarNav } from '../layout/RoleProjectNavigation';
 import { JefaturaSidebar } from '../jefatura/JefaturaSidebar';
-import { invalidarOperacion } from './operacionQueries';
 import { PageHeader, Surface, MetricCard, EmptyState, Skeleton, Button, StatusBadge } from '../design-system/components';
 import { RrppIcon } from '../rrpp/RrppIcons';
 import { MonthlyGoalsHomeSummary } from '../objetivos/MonthlyGoalsPage';
@@ -24,7 +23,7 @@ function WorkItem({item,waiting=false}:{item:OperationItem;waiting?:boolean}) {
  return <article className={ROW_CLASS}><div className="min-w-0">
    <p className="text-xs text-gray-500">{item.project.title} · {p.label}</p>
    <h3 className="mt-0.5 text-sm font-semibold text-gray-900">{waiting?`Esperando a ${p.waitingFor}`:p.currentStep}</h3>
-   <p className="mt-1 text-sm text-gray-600">{waiting?p.currentStep:item.reason}</p>
+   <p className="mt-1 text-sm text-gray-600">{item.reason}</p>
    <div className="mt-2 flex flex-wrap items-center gap-2">
     {waiting&&<span className="text-xs text-gray-500">Desde: {operationalDate(p.waitingSince)}{p.assignee?` · ${p.assignee}`:''}</span>}
     {p.dueAt&&<StatusBadge tone={item.overdue?'danger':'neutral'}>{(item.overdue?'Plazo vencido':'Vence')+': '+operationalDate(p.dueAt)}</StatusBadge>}
@@ -35,16 +34,17 @@ function WorkItem({item,waiting=false}:{item:OperationItem;waiting?:boolean}) {
  </article>;
 }
 function NewAssignment({project:p}:{project:GuidedProjectSummary}) {
- const navigate=useNavigate(),cache=useQueryClient();
- const start=useMutation({mutationFn:()=>apiFetch('/proyectos/'+p.id+'/preparacion-inicial',{method:'PATCH',body:JSON.stringify({recibidoEn:new Date().toISOString()})}),onSuccess:()=>{invalidarOperacion(cache,p.id);navigate(processUrl(p.id,'preparacion_inicial'));}});
+ const navigate=useNavigate();
  return <article className={ROW_CLASS}><div className="min-w-0">
    <h3 className="text-sm font-semibold text-gray-900">{p.title}</h3>
    <p className="mt-1 text-sm text-gray-600">{p.authors} · {p.service}</p>
    <p className="mt-1 text-xs text-gray-500">Asignado: {operationalDate(p.newAssignment?.assignedAt)}</p>
    <p className="mt-1 text-sm text-gray-600">Siguiente paso: {p.newAssignment?.nextStep}</p>
-   {start.error&&<p role="alert" className="mt-1 text-sm text-red-600">{start.error.message}</p>}
   </div>
-  <Button variant="primary" className="shrink-0" disabled={start.isPending} onClick={()=>start.mutate()}>{start.isPending?'Comenzando…':'Comenzar proyecto'} →</Button>
+  {/* La Bienvenida del proyecto registra recibidoEn al pulsar "Comencemos" —
+      este botón solo entra al recorrido, nunca repite esa acción, para que
+      Jefatura reciba la alerta real de "proyecto iniciado" una sola vez. */}
+  <Button variant="primary" className="shrink-0" onClick={()=>navigate(processUrl(p.id,'preparacion_inicial'))}>Comenzar proyecto →</Button>
  </article>;
 }
 function SectionCard({title,count,empty,children}:{title:string;count?:number;empty?:boolean;children:ReactNode}) {

@@ -6,11 +6,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { SpecialistSidebarNav } from '../layout/RoleProjectNavigation';
 import { JefaturaSidebar } from '../jefatura/JefaturaSidebar';
 import { ProjectPortfolioRow } from './ProjectPortfolio';
+import { ProjectProcessMap, processMapStages } from './ProjectProcessMap';
 import { OperationHomeContent } from './OperationHomePage';
 import type { OperationHome } from '../../../shared/operationHome';
-import { ProjectGuide, WizardCronograma, WizardSolicitarEditor } from './ProjectGuide';
+import { ProjectGuide, WizardContacto, WizardCronograma, WizardSolicitarEditor } from './ProjectGuide';
 import type { ProjectCommandCenter } from '../../../shared/projectCommandCenter';
 import type { GuidedProjectSummary } from '../../../shared/projectPortfolio';
+import type { ProjectPlanning,PlanningActivity } from '../../../shared/projectPlanning';
+import { ProjectPlanningSummary,StageTiming } from './ProjectPlanning';
+import { PreparationFiles } from './PreparationFiles';
+import { INITIAL_PREPARATION_DOCUMENTS } from '../../../shared/preparationDocuments';
+import { guideStageCopy } from './GuideStepLayout';
+import type { PreparacionProyecto } from '../../../shared/operacionEspecialista';
 vi.stubGlobal('React',React);
 vi.mock('../auth/useAuth',()=>({useMe:()=>({data:{id:'spec',rol:'especialista'}})}));
 vi.mock('./CommandCenterProceso',()=>({CommandCenterProceso:({especialista}:{especialista:boolean})=><p>{especialista?'Operación autorizada':'Consulta del proceso'}</p>}));
@@ -31,6 +38,89 @@ function data(supervise=false):ProjectCommandCenter {
  } as unknown as ProjectCommandCenter;
 }
 describe('Navegación y guía editorial',()=>{
+ it.each(['edicion','correccion','direccion_creativa','diseno','revision_interna_cubierta','validacion_cubierta','calidad','soporte_digital','lanzamiento','impresion','distribucion','proceso_adicional'])('usa el diseño editorial compartido en %s sin cambiar los permisos',id=>{
+  const center=data(true),base=center.guide!.paths[0];
+  center.guide!.paths=[{...base,id,label:id,currentStep:'Revisar entrega',requirements:[],waitingFor:'Editor',steps:[{id:'recibido',label:'Entrega recibida',completed:true,requirements:[]},{id:'revision',label:'Revisar entrega',completed:false,requirements:[]}]}];
+  center.guide!.currentPath=id;
+  const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso='+id);
+  expect(html).toContain('data-guide-stage="'+guideStageCopy(id,id).label+'"');expect(html).toContain(guideStageCopy(id,id).title);
+  expect(html).toContain('aria-label="Avance de esta etapa"');expect(html).toContain('aria-current="step"');
+  expect(html).not.toContain('<form');expect(html).not.toContain('Operación autorizada');
+  expect(html).toContain('data-guide-stage="PAQUETE FINAL"');
+ });
+ it('contacto exige enviar Meet antes de Parar, y muestra Continuar solo al detenerse',()=>{
+  const center=data();center.ficha={...center.ficha,authors:[]};
+  let html=render(<WizardContacto id="qa" data={center} onContinue={()=>{}}/>);
+  expect(html).toContain('Enlace de Google Meet');expect(html).toMatch(/disabled="">Parar<\/button>/);expect(html).not.toContain('Continuar');
+  center.preparacion.reunionOperativaMeetUrl='https://meet.google.com/abc-defg-hij';center.preparacion.reunionOperativaEnviadaEn='2026-11-24T12:00:00Z';
+  html=render(<WizardContacto id="qa" data={center} onContinue={()=>{}}/>);
+  expect(html).toContain('Invitación enviada al autor');expect(html).toContain('>Parar</button>');expect(html).not.toMatch(/disabled="">Parar<\/button>/);expect(html).not.toContain('Continuar');
+  center.preparacion.primerContactoEn='2026-11-24T12:30:00Z';
+  html=render(<WizardContacto id="qa" data={center} onContinue={()=>{}}/>);
+  expect(html).toContain('Reloj detenido');expect(html).toContain('Continuar');expect(html).not.toContain('>Enviar</button>');expect(html).not.toContain('>Parar</button>');
+ });
+ it('al completar contacto conserva su confirmación y un solo botón Continuar',()=>{
+  const center=data();center.ficha={...center.ficha,authors:[]};center.preparacion.primerContactoEn='2026-11-24T12:30:00Z';
+  const base=center.guide!.paths[0];center.guide!.paths.push({...base,id:'primer_contacto',label:'Primer contacto',preparationTask:'contact',state:'Completado',canOperate:false});
+  const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=primer_contacto');
+  expect(html).toContain('Primer contacto completado');expect(html.match(/Continuar/g)).toHaveLength(1);expect(html).toContain('ya no verá esta reunión como pendiente');
+ });
+ it('los siete archivos iniciales ofrecen subida y enlace de Drive con destino raíz',()=>{
+  const preparation={...Object.fromEntries(INITIAL_PREPARATION_DOCUMENTS.map(d=>[d.field,null])),editable:true,workspace:{status:'READY',contextChanged:false,rootFolderUrl:'https://drive.google.com/drive/folders/project-root'}} as PreparacionProyecto;
+  const html=render(<PreparationFiles id="qa" preparation={preparation} onSaved={()=>{}}/>);
+  for(const document of INITIAL_PREPARATION_DOCUMENTS)expect(html).toContain(document.label);
+  expect(html.match(/>Enlace de Drive<\/button>/g)).toHaveLength(7);
+  expect(html.match(/>Subir archivo<\/button>/g)).toHaveLength(7);
+  expect(html).toContain('0 de 7 archivos guardados');expect(html).toContain('raíz de la carpeta del proyecto');
+  expect(html).not.toContain('Registrar enlace existente');expect(html).not.toContain('Estructura de preliminares');
+  expect(html).toContain('.mp4,.webm,.mov,.mkv');expect(html).toContain('Hasta 500 MB');
+ });
+ it('impide subir o importar antes de crear las carpetas',()=>{
+  const preparation={...Object.fromEntries(INITIAL_PREPARATION_DOCUMENTS.map(d=>[d.field,null])),editable:true} as PreparacionProyecto;
+  const html=render(<PreparationFiles id="qa" preparation={preparation} onSaved={()=>{}}/>);
+  expect(html).toContain('Crea primero las carpetas');expect(html.match(/disabled=""/g)).toHaveLength(21);
+ });
+ it('los enlaces antiguos de cronogramas abren la pantalla unificada de archivos',()=>{
+  const center=data(),base=center.guide!.paths[0];
+  center.guide!.paths.push({...base,id:'organizar_documentos',label:'Archivos iniciales del proyecto',state:'Disponible',preparationTask:'documents',canOperate:true});
+  center.preparacion={...center.preparacion,editable:true};
+  const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=registrar_cronogramas');
+  expect(html).toContain('Archivos iniciales del proyecto');expect(html).toContain('Cuadro de retos');
+ });
+ it('entra al proceso actual y permite abrir el recorrido explícitamente',()=>{
+  const html=render(<ProjectGuide id="qa" data={data()}/>,'/proyectos/qa');
+  expect(html).toContain('aria-label="Edición"');expect(html).not.toContain('aria-label="Procesos del proyecto"');
+  const map=render(<ProjectGuide id="qa" data={data()}/>,'/proyectos/qa?procesos=1');
+  expect(map).toContain('aria-label="Procesos del proyecto"');expect(map).not.toContain('class="pg-detail"');
+ });
+ it('entra al mapa con ramas abiertas y respeta una rama elegida explícitamente',()=>{
+  const center=data(),base=center.guide!.paths[0];
+  center.guide!.currentPath='correccion';center.guide!.paths=[{...base,id:'edicion',state:'Completado',waitingFor:null},
+   {...base,id:'correccion',label:'Corrección'}, {...base,id:'direccion_creativa',label:'Dirección creativa'}];
+  expect(render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa')).toContain('aria-label="Procesos del proyecto"');
+  const direct=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=correccion');
+  expect(direct).toContain('aria-label="Corrección"');expect(direct).not.toContain('aria-label="Procesos del proyecto"');
+ });
+ it('la cabecera temporal solo muestra GAP general y duración del servicio',()=>{
+  const planning={generalGap:null,gapMessage:'Confirma la cantidad pactada de capítulos',paused:false,serviceLabel:'Escritura Fantasma',serviceDurationDays:180} as ProjectPlanning;
+  const html=render(<ProjectPlanningSummary planning={planning}/>);
+  expect(html).toContain('GAP general');expect(html).toContain('Por calcular');expect(html).toContain('180 días');
+  expect(html).not.toContain('Avance operativo');expect(html).not.toContain('Finalización proyectada');expect(html).not.toContain('Sin datos suficientes');
+  expect(html).not.toContain('Principal impacto');expect(html).not.toContain('<details');
+ });
+ it('el plazo de etapa usa verde dentro del tiempo y rojo solo al superar su duración',()=>{
+  const clock={label:'Capítulo 2 · Edición',activityGap:-1,isLate:false,riskLevel:'risk',state:'in_progress',startedAt:'2026-11-20',plannedDuration:3,plannedLabel:'3 días hábiles',elapsedLabel:'Día 2 de 3',message:'Queda 1 día'} as PlanningActivity;
+  const green=render(<StageTiming activity={clock}/>);expect(green).toContain('stage-timing-normal');expect(green).toContain('Queda 1 día');
+  const red=render(<StageTiming activity={{...clock,activityGap:2,isLate:true,message:'2 días de retraso',elapsedLabel:'Día 5 de 3'}}/>);
+  expect(red).toContain('stage-timing-late');expect(red).toContain('2 días de retraso');
+ });
+ it('al abrir otra etapa, el título y el reloj corresponden a esa etapa, no al contenedor principal',()=>{
+  const center=data(true),clock={id:'correction',processId:'correccion',label:'Corrección',activityGap:-2,isLate:false,state:'in_progress',startedAt:'2026-11-20',plannedDuration:5,plannedLabel:'5 días de calendario',elapsedLabel:'Día 3 de 5',message:'Quedan 2 días'} as PlanningActivity;
+  center.guide!.paths.push({...center.guide!.paths[0],id:'correccion',label:'Corrección',timingActivityId:'correction'});
+  center.guide!.planning={generalGap:0,gapMessage:'En fecha',paused:false,activities:[clock]} as ProjectPlanning;
+  const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=correccion');
+  expect(html).toContain('<h2>Corrección</h2>');expect(html).not.toContain('<h2>Edición</h2>');expect(html).toContain('Quedan 2 días');
+ });
  const cronograma = (center:ProjectCommandCenter, sesiones=true) => render(<WizardCronograma id="qa" data={center} onContinue={()=>{}}/>,'/',client=>{
   client.setQueryData(['extraccion','qa'],{reuniones:sesiones?[{id:'sesion',numero:1,fechaHora:'2026-11-20T14:00:00Z',duracionMinutos:90,realizada:false}]:[]});
  });
@@ -43,26 +133,42 @@ describe('Navegación y guía editorial',()=>{
   const html=cronograma(center);
   expect(html).toContain('aria-label="Editar reunión 1"');expect(html).toContain('Continuar →');expect(html).not.toContain('>Solicitar Editor</button>');
  });
+ it('el proceso completado conserva edición y nuevas sesiones, con un único Continuar debajo del formulario',()=>{
+  const center=data(),base=center.guide!.paths[0];
+  center.guide!.paths.push({...base,id:'programar_extraccion',label:'Cronograma de extracciones',preparationTask:'extraction_schedule',state:'Completado',canOperate:true,historicalReadOnly:false});
+  const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=programar_extraccion',client=>client.setQueryData(['extraccion','qa'],{reuniones:[{id:'sesion',numero:1,fechaHora:'2026-11-20T14:00:00Z',duracionMinutos:90,realizada:false}]}));
+  expect(html).toContain('aria-label="Editar reunión 1"');expect(html).toContain('Añadir otra sesión');expect(html).toContain('Sesión 2');
+  expect(html.match(/Continuar →/g)).toHaveLength(1);
+  expect(html.match(/<h2>Cronograma de extracciones<\/h2>/g)).toHaveLength(2); // Cabecera de etapa y formulario, sin resumen duplicado.
+  expect(html.indexOf('Continuar →')).toBeGreaterThan(html.indexOf('Programar sesiones'));
+  expect(html).not.toContain('Proceso completado');
+ });
+ it('la consulta del cronograma conserva las sesiones sin ofrecer operaciones de escritura',()=>{
+  const center=data(true),base=center.guide!.paths[0];
+  center.guide!.paths.push({...base,id:'programar_extraccion',label:'Cronograma de extracciones',preparationTask:'extraction_schedule',state:'Completado',canOperate:false});
+  const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=programar_extraccion',client=>client.setQueryData(['extraccion','qa'],{reuniones:[{id:'sesion',numero:1,fechaHora:'2026-11-20T14:00:00Z',duracionMinutos:90,realizada:false}]}));
+  expect(html).toContain('Extracción 1');expect(html).not.toContain('Editar reunión');expect(html).not.toContain('Añadir otra sesión');expect(html.match(/Continuar →/g)).toHaveLength(1);
+ });
  const solicitudEditor=(center:ProjectCommandCenter)=>render(<WizardSolicitarEditor id="qa" data={center} onBack={()=>{}} onContinue={()=>{}}/>);
- it('la pantalla de Editor muestra Solicitar Editor y Continuar bloqueado antes del envío',()=>{
+ it('la pantalla de Editor ofrece solicitar antes del envío',()=>{
   const center=data();center.guide!.paths[0]={...center.guide!.paths[0],waitingFor:null,requestedAt:null,action:{kind:'request_editor',label:'Solicitar Editor'}};
   const html=solicitudEditor(center);
-  expect(html).toContain('>Solicitar Editor</button>');expect(html).toMatch(/disabled="">Continuar →/);expect(html).not.toContain('Programar sesiones');
+  expect(html).toContain('Solicitar Editor<span');expect(html).not.toContain('>Continuar');expect(html).not.toContain('Programar sesiones');
  });
  it('una solicitud pendiente conserva la espera sin permitir Continuar ni duplicar el envío',()=>{
   const html=solicitudEditor(data());
-  expect(html).toContain('<h2>Solicitud enviada</h2>');expect(html).toContain('Esperando a que Jefatura de Edición asigne un Editor');
-  expect(html).not.toContain('>Solicitar Editor</button>');expect(html).toMatch(/disabled="">Continuar →/);
+  expect(html).toContain('<h2>Jefatura de Edición está asignando</h2>');expect(html).toContain('La asignación aparecerá aquí automáticamente');
+  expect(html).not.toContain('Solicitar Editor<span');expect(html).toMatch(/disabled="">Continuar /);
  });
  it('Continúa únicamente con asignación confirmada, aunque el Editor esté trabajando',()=>{
   const center=data();center.guide!.paths[0]={...center.guide!.paths[0],waitingFor:'Editor',assignee:'Editor asignado',requirements:[{id:'editor',label:'Editor asignado por Jefatura de Edición',satisfied:true,source:'project_assignments'}]};
   const html=solicitudEditor(center);
-  expect(html).toMatch(/<h2>Editor asignado<\/h2><p[^>]*>Editor asignado<\/p><button[^>]*>Continuar →/);
-  expect(html).not.toMatch(/disabled="">Continuar →/);expect(html).not.toContain('>Solicitar Editor</button>');
+  expect(html).toContain('Tu editor ya está asignado');expect(html).toContain('<strong>Editor asignado</strong>');
+  expect(html).not.toMatch(/disabled="">Continuar /);expect(html).not.toContain('Solicitar Editor<span');
  });
  it('un nombre de Editor sin asignación confirmada no desbloquea el cronograma',()=>{
   const center=data();center.guide!.paths[0].assignee='Editor anterior';
-  expect(solicitudEditor(center)).toMatch(/disabled="">Continuar →/);
+  expect(solicitudEditor(center)).toMatch(/disabled="">Continuar /);
  });
  it('muestra acciones independientes para editar cada sesión programada y ninguna para las realizadas',()=>{
   const html=render(<WizardCronograma id="qa" data={data()} onContinue={()=>{}}/>,'/',client=>client.setQueryData(['extraccion','qa'],{reuniones:[1,2,3].map(numero=>({id:'sesion-'+numero,numero,fechaHora:'2026-11-20T14:00:00Z',duracionMinutos:90,realizada:numero===3}))}));
@@ -82,7 +188,7 @@ describe('Navegación y guía editorial',()=>{
  });
  it('una espera identifica destinatario, ofrece volver y mantiene Continuar bloqueado',()=>{
   const html=render(<ProjectGuide id="qa" data={data()}/>);
-  expect(html).toContain('Esperando a Jefatura de Edición');expect(html).toContain('Trabajar en otro proceso');
+  expect(html).toContain('Jefatura de Edición está asignando');expect(html).toContain('Volver al recorrido');
   expect(html).toMatch(/disabled="">Continuar/);expect(html).not.toContain('>Solicitar Editor</button>');
  });
  it('supervisión muestra los mismos hechos sin formularios del Especialista',()=>{
@@ -107,8 +213,57 @@ describe('Navegación y guía editorial',()=>{
   expect(html).not.toContain('Proceso principal');expect(html).not.toContain('Actividad reciente');expect(html).not.toContain('Registrar envío');
  });
  it('muestra el envío del capítulo dentro del paso sin otra recepción manual',()=>{
-  const center=data();center.guide!.paths[0]={...center.guide!.paths[0],waitingFor:null,canOperate:true,requiresAction:true,action:{kind:'chapter_author',chapter:3,label:'Enviar capítulo 3 al Autor'},currentStep:'Enviar capítulo 3 al Autor',delivery:{receivedAt:'2026-11-13T12:00:00Z',url:'https://example.test/chapter',label:'Capítulo 3'}};
+  const center=data();center.guide!.paths[0]={...center.guide!.paths[0],requirements:[{id:'editor',label:'Editor asignado',satisfied:true,source:'project_assignments'}],waitingFor:null,canOperate:true,requiresAction:true,action:{kind:'chapter_author',chapter:3,label:'Enviar capítulo 3 al Autor'},currentStep:'Enviar capítulo 3 al Autor',delivery:{receivedAt:'2026-11-13T12:00:00Z',url:'https://example.test/chapter',label:'Capítulo 3'}};
   const html=render(<ProjectGuide id="qa" data={center}/>);
   expect(html).toContain('Entrega recibida');expect(html).toContain('Fecha de envío al Autor');expect(html).toContain('Guardar y seguir');expect(html).not.toContain('type="checkbox"');
+ });
+ it('muestra bienvenida verde y conserva por separado los capítulos pendientes de Autor y Editor',()=>{
+  const path=data().guide!.paths[0];
+  const welcome=render(<ProjectPortfolioRow project={{...summary,mainProcess:{...path,id:'preparacion_inicial',progress:{label:'Bienvenida',detail:'Todo listo para comenzar',tone:'success'}}}}/>);
+  expect(welcome).toContain('portfolio-tone-success');expect(welcome).toContain('Bienvenida');
+  const chapters=[{chapter:1,label:'Editor envió el capítulo 1 al Autor',detail:'Esperando feedback del Autor',tone:'waiting' as const},{chapter:2,label:'Autor devolvió el capítulo 2 con feedback',detail:'Esperando ajustes del Editor',tone:'waiting' as const}];
+  const html=render(<ProjectPortfolioRow project={{...summary,mainProcess:{...path,chapters,progress:{label:'2 capítulos en seguimiento',detail:'Consulta cada capítulo',tone:'info'}}}}/>);
+  expect(html).toContain('Estado de cada capítulo');expect(html).toContain(chapters[0].label);expect(html).toContain(chapters[1].label);
+  expect(html).toContain(chapters[0].detail);expect(html).toContain(chapters[1].detail);
+  expect(html).toContain('href="/proyectos/one?proceso=edicion"');
+ });
+ it('el recorrido distingue historial verde, acciones disponibles y candados con requisitos',()=>{
+  const guide=data().guide!,base=guide.paths[0];
+  guide.paths=[
+   {...base,id:'preparacion_inicial',label:'Preparación inicial',state:'Completado',waitingFor:null,requiresAction:false},
+   {...base,id:'correccion',label:'Corrección',state:'Disponible',waitingFor:null,requiresAction:true},
+   {...base,id:'direccion_creativa',label:'Dirección creativa',state:'Bloqueado',waitingFor:null,requiresAction:false,blockingReasons:['Confirmar título y subtítulo con el Autor']},
+   {...base,id:'diseno',label:'Diseño',state:'No aplica'},
+  ];
+  const html=render(<ProjectProcessMap guide={guide} onSelect={()=>{}}><p>Paquete Final</p></ProjectProcessMap>);
+  expect(html).toMatch(/class="flow-node flow-node-done[^"]*" data-process="preparacion_inicial"/);
+  expect(html).toMatch(/class="flow-node flow-node-available[^"]*" data-process="correccion"/);
+  expect(html).toMatch(/disabled="" aria-label="Etapa bloqueada: Dirección creativa"/);
+  expect(html).toContain('Confirmar título y subtítulo con el Autor');
+  expect(html).toContain('Consultar Preparación inicial');expect(html).toContain('Abrir Corrección');
+  expect(html).toContain('Caminos en paralelo');expect(html).toContain('flow-connectors');expect(html).toContain('Paquete Final');
+  expect(html).not.toContain('data-process="diseno"');
+ });
+ it('el recorrido conserva procesos adicionales del servicio y no impone gates por la posición visual',()=>{
+  const base=data().guide!.paths[0];
+  const stages=processMapStages([{...base,id:'edicion',state:'Esperando tercero'}, {...base,id:'correccion',state:'Disponible',requiresAction:true}, {...base,id:'revision_especial',label:'Revisión especial del servicio',state:'Disponible'}]);
+  expect(stages.flatMap(g=>g.paths).map(p=>p.id)).toEqual(['edicion','correccion','revision_especial']);
+  expect(stages.flatMap(g=>g.paths).find(p=>p.id==='correccion')).toMatchObject({state:'Disponible',requiresAction:true});
+ });
+ it('los tres procesos de preparación tienen tarjetas y accesos propios',()=>{
+  const guide=data().guide!,base=guide.paths[0];
+  guide.paths=[
+   {...base,id:'primer_contacto',label:'Primer contacto',preparationTask:'contact',state:'Disponible',waitingFor:null,canOperate:true},
+   {...base,id:'registrar_cronogramas',label:'Registrar cronogramas',preparationTask:'schedules',state:'Completado',waitingFor:null,canOperate:false},
+   {...base,id:'organizar_documentos',label:'Organizar documentos',preparationTask:'documents',state:'Disponible',waitingFor:null,canOperate:true},
+  ];
+  const html=render(<ProjectProcessMap guide={guide} onSelect={()=>{}}><p>Paquete Final</p></ProjectProcessMap>);
+  expect(html).toContain('aria-label="Abrir Primer contacto"');expect(html).toContain('aria-label="Consultar Registrar cronogramas"');expect(html).toContain('aria-label="Abrir Organizar documentos"');
+  expect(processMapStages(guide.paths).map(g=>g.paths.length)).toEqual([1,1,1]);
+  const sequence=processMapStages([
+   {...base,id:'preparacion_inicial'},...guide.paths,{...base,id:'edicion'},
+   {...base,id:'correccion'},{...base,id:'direccion_creativa'},
+  ]).map(stage=>stage.paths.map(p=>p.id));
+  expect(sequence).toEqual([['preparacion_inicial'],['primer_contacto'],['organizar_documentos'],['registrar_cronogramas'],['edicion'],['correccion','direccion_creativa']]);
  });
 });

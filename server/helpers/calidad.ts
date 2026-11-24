@@ -59,7 +59,9 @@ export async function iniciarCalidad(id: string, dueAt: string | undefined, acto
   return conRonda(id, actor, 'validador', async (tx, q, _v, _d, p) => {
     if (q.iniciadoEn) { exigir(!dueAt || q.dueAt?.getTime() === new Date(dueAt).getTime(), 'El plazo ya fue registrado'); return { ok: true }; }
     exigir(!q.revisadoEn, 'Revisión ya resuelta');
-    await tx.update(fichaCalidadFases).set({ iniciadoEn: new Date(), iniciadoPorId: actor.id, dueAt: dueAt ? new Date(dueAt) : q.dueAt }).where(eq(fichaCalidadFases.id, id));
+    const {automaticDeadline}=await import('./planning/deadlines.js');
+    const now=new Date(),automatic=await automaticDeadline(tx,p.id,q.numeroFase>=3?'final_review':'quality',q.solicitadoEn?.toISOString()??now.toISOString());
+    await tx.update(fichaCalidadFases).set({ iniciadoEn: now, iniciadoPorId: actor.id, dueAt: dueAt ? new Date(dueAt) : q.dueAt??automatic }).where(eq(fichaCalidadFases.id, id));
     await transicionarWorkItemPorId(tx, q.workItemId!, 'en_progreso');
     await evento(tx, q, p.id, actor.id, 'CALIDAD_INICIADA'); return { ok: true };
   });

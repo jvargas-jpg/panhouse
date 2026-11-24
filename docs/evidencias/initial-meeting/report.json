@@ -1,0 +1,112 @@
+[
+  {
+    "state": "before-send",
+    "width": 1440,
+    "viewport": 1440,
+    "scroll": 1440,
+    "height": 1100,
+    "buttons": [
+      {
+        "text": "Enviar",
+        "disabled": true
+      },
+      {
+        "text": "Parar",
+        "disabled": true
+      }
+    ]
+  },
+  {
+    "state": "invited",
+    "width": 1440,
+    "viewport": 1440,
+    "scroll": 1440,
+    "height": 1100,
+    "buttons": [
+      {
+        "text": "Enviar",
+        "disabled": true
+      },
+      {
+        "text": "Parar",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "state": "stopped",
+    "width": 1440,
+    "viewport": 1440,
+    "scroll": 1440,
+    "height": 1100,
+    "buttons": [
+      {
+        "text": "Continuar →",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "state": "author",
+    "width": 1440,
+    "viewport": 1440,
+    "scroll": 1440,
+    "height": 1100,
+    "buttons": []
+  },
+  {
+    "state": "before-send",
+    "width": 390,
+    "viewport": 390,
+    "scroll": 390,
+    "height": 1100,
+    "buttons": [
+      {
+        "text": "Enviar",
+        "disabled": true
+      },
+      {
+        "text": "Parar",
+        "disabled": true
+      }
+    ]
+  },
+  {
+    "state": "invited",
+    "width": 390,
+    "viewport": 390,
+    "scroll": 390,
+    "height": 1100,
+    "buttons": [
+      {
+        "text": "Enviar",
+        "disabled": true
+      },
+      {
+        "text": "Parar",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "state": "stopped",
+    "width": 390,
+    "viewport": 390,
+    "scroll": 390,
+    "height": 1100,
+    "buttons": [
+      {
+        "text": "Continuar →",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "state": "author",
+    "width": 390,
+    "viewport": 390,
+    "scroll": 390,
+    "height": 1100,
+    "buttons": []
+  }
+]

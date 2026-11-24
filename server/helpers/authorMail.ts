@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
 import { and, eq, isNull, lte } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { approvalRequests, authorMailOutbox, notificaciones, pausas, proyectos, users } from '../db/schema/index.js';
+import { approvalRequests, authorMailOutbox, notificaciones, pausas, preparacionesProyecto, proyectos, users } from '../db/schema/index.js';
 import { env } from '../config/env.js';
 import { authorNotice, authorProjects, ensure, portalAudit, portalProject } from './authorPortal.js';
 import type { AuthenticatedUser } from './session.js';
@@ -17,6 +17,10 @@ export async function deliverAuthorMail(){
   let sent=0;
   for(let i=0;i<20;i++)await db.transaction(async tx=>{
     const [mail]=await tx.select().from(authorMailOutbox).where(and(isNull(authorMailOutbox.sentAt),lte(authorMailOutbox.nextAttemptAt,new Date()))).orderBy(authorMailOutbox.createdAt).limit(1).for('update',{skipLocked:true});if(!mail)return;
+    if(mail.key.startsWith('initial-meeting:')&&mail.projectId){
+      const [meeting]=await tx.select().from(preparacionesProyecto).where(eq(preparacionesProyecto.proyectoId,mail.projectId));
+      if(!meeting?.reunionOperativaEnviadaEn||!meeting.reunionOperativaMeetUrl||meeting.primerContactoEn||meeting.reunionOperativaRealizada){await tx.delete(authorMailOutbox).where(eq(authorMailOutbox.id,mail.id));return;}
+    }
     const [u]=await tx.select().from(users).where(eq(users.id,mail.userId));if(!u)return;
     if(!u.activo&&!mail.key.startsWith('credential:')){await tx.update(authorMailOutbox).set({nextAttemptAt:new Date(Date.now()+3600000)}).where(eq(authorMailOutbox.id,mail.id));return;}
     try{

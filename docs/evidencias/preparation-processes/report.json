@@ -1,0 +1,21 @@
+{
+  "checks": [
+    "primer_contacto: available independently",
+    "registrar_cronogramas: available independently",
+    "organizar_documentos: available independently",
+    "Document process contains no schedule fields",
+    "Documents complete without completing contact or schedules",
+    "Schedules contain no document fields",
+    "Schedules complete before first contact",
+    "All three processes turn green only after their own requirements are saved",
+    "No browser runtime errors"
+  ],
+  "screens": [
+    "desktop-available",
+    "desktop-documents-completed",
+    "desktop-independent-progress",
+    "mobile-independent-progress",
+    "desktop-all-completed"
+  ],
+  "errors": []
+}

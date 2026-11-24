@@ -1,4 +1,5 @@
 import { ProjectGuide } from './ProjectGuide';
+import { connectProjectLive } from './projectLive';
 import { ValidationManagement, ValidationTimeline } from '../validaciones/ValidationManagement';
 import { AuthorWorkflowPanel } from '../portalAutor/AuthorWorkflowPanel';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -81,6 +82,7 @@ export function ProyectoCommandCenterPage() {
   const isAdmin = user?.rol === 'admin';
   const allowed = user && ['especialista', 'jefe_area', 'rrpp', 'admin'].includes(user.rol);
   const query = useQuery({ queryKey: ['proyecto', id, 'command-center', identity], queryFn: () => apiFetch<ProjectCommandCenter>('/proyectos/'+id+'/command-center'), enabled: !!allowed, staleTime: 15000, refetchInterval: 15000 });
+  useEffect(()=>{if(allowed&&id)return connectProjectLive(cache,id);},[cache,id,identity,allowed]);
   useProjectWorkspace(id,query.data?.preparacion.workspace,!!allowed);
   const tab = location.pathname.split('/')[3] ?? '';
   // Admin: igual que sus tabs Equipo/Archivos en /admin, se piden solo al
@@ -127,7 +129,7 @@ export function ProyectoCommandCenterPage() {
       <header className="cc-header"><div><span className="cc-eyebrow">{isAdmin ? 'ADMINISTRACIÓN · CONTEXTO COMPLETO' : jefe ? 'JEFATURA · SUPERVISIÓN EDITORIAL' : user?.rol==='rrpp' ? 'RRPP · COORDINACIÓN EDITORIAL' : 'ESPECIALISTA · COORDINACIÓN EDITORIAL'} <span>#{ficha.project.code}</span></span><h1>{ficha.project.title}</h1><p>{ficha.authors.map(a => a.name).join(' · ')}</p><div className="cc-meta"><span>{ficha.project.service}</span>{!guided&&<span>{ficha.project.unit}</span>}{guided&&<span>Especialista: {data.salud?.especialista?.nombre??'Pendiente'}</span>}<Estado state={ficha.project.macroState}/>{data.salud?.express.estado === 'confirmado' && <span className="cc-express">⚡ Express</span>}</div></div><div className="cc-header-side"><span>Fecha objetivo</span><strong>{dateFicha(data.salud?.fechaObjetivo ?? null)}</strong>{!guided&&<small>Actualizado {dateFicha(ficha.project.updatedAt)}</small>}</div></header>
       <nav className="cc-tabs" aria-label="Vistas del proyecto">{(guided ? [{id:'',label:jefe?'Supervisión':'Guía'}, {id:'ficha',label:'Información del proyecto'}, {id:'equipo',label:'Equipo'}, {id:'actividad',label:'Historial'}] : isAdmin ? tabsAdmin : tabs).map(t => <Link key={t.id} to={to(t.id)} aria-current={tab === t.id || guided && tab === 'operacion' && !t.id ? 'page' : undefined}>{t.label}</Link>)}</nav>
       {ficha.secondaryErrors.length > 0 && <p role="status" className="fv-notice">Consultas pendientes: {ficha.secondaryErrors.join(', ')}. <button onClick={() => query.refetch()}>Reintentar</button></p>}
-      {guided && (tab === '' || tab === 'operacion') && <ProjectGuide id={id} data={data}/>}
+      {guided && (tab === '' || tab === 'operacion') && <ProjectGuide key={id} id={id} data={data}/>}
       {!guided && tab === '' && (() => {
         // Resumen = qué pasa ahora. El resto de administracion[] (contrato,
         // abonos, presupuesto, alianza, capítulos/páginas) y los campos

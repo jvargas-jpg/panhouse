@@ -64,12 +64,32 @@ export class GoogleDriveAdapter implements ProjectDriveStorageProvider {
       return {items:(r.data.files??[]).map(item),nextPageToken:r.data.nextPageToken??null};
     } catch(e) {throw safeDriveError(e);}
   }
-  async uploadFile(input:{name:string;mimeType:string;parentFolderId:string;content:Buffer;appProperties?:Record<string,string>}) {
+  async uploadFile(input:{name:string;mimeType:string;parentFolderId:string;content:Buffer|Readable;appProperties?:Record<string,string>}) {
     try {
       const response=await this.client.files.create({supportsAllDrives:true,fields,
         requestBody:{name:input.name,mimeType:input.mimeType,parents:[input.parentFolderId],appProperties:input.appProperties},
-        media:{mimeType:input.mimeType,body:Readable.from(input.content)}});
+        media:{mimeType:input.mimeType,body:Buffer.isBuffer(input.content)?Readable.from(input.content):input.content}}, {timeout:VIDEO_TRANSFER_TIMEOUT,retry:false});
       return item(response.data);
+    }catch(e){throw safeDriveError(e);}
+  }
+  async downloadFile(input:{fileId:string;resourceKey?:string}) {
+    const headers=input.resourceKey?{'X-Goog-Drive-Resource-Keys':`${input.fileId}/${input.resourceKey}`} : undefined;
+    try {
+      const metadata=(await this.client.files.get({fileId:input.fileId,supportsAllDrives:true,fields:'id,name,mimeType,size,trashed,capabilities(canDownload)'},{headers})).data;
+      if(metadata.trashed||metadata.capabilities?.canDownload===false||!metadata.name||!metadata.mimeType||[FOLDER_MIME,'application/vnd.google-apps.shortcut'].includes(metadata.mimeType)) throw new DriveIntegrationError('INVALID_RESPONSE',400);
+      const exports:Record<string,{mimeType:string;extension:string}>={
+        'application/vnd.google-apps.document':{mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',extension:'.docx'},
+        'application/vnd.google-apps.spreadsheet':{mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',extension:'.xlsx'},
+      };
+      const format=exports[metadata.mimeType];
+      if(metadata.mimeType.startsWith('application/vnd.google-apps.')&&!format)throw new DriveIntegrationError('INVALID_RESPONSE',400);
+      const options={responseType:'stream' as const,timeout:VIDEO_TRANSFER_TIMEOUT,retry:false,headers};
+      const response=format
+        ?await this.client.files.export({fileId:input.fileId,mimeType:format.mimeType},options)
+        :await this.client.files.get({fileId:input.fileId,alt:'media',supportsAllDrives:true},options);
+      const binaryExtensions:Record<string,string>={'application/pdf':'.pdf','application/msword':'.doc','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'.docx','application/vnd.ms-excel':'.xls','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'.xlsx','text/plain':'.txt','application/vnd.oasis.opendocument.text':'.odt','application/rtf':'.rtf','video/mp4':'.mp4','video/quicktime':'.mov','video/webm':'.webm','video/x-matroska':'.mkv'};
+      const suffix=format?.extension??binaryExtensions[metadata.mimeType];
+      return {name:metadata.name+(suffix&&!metadata.name.toLowerCase().endsWith(suffix)?suffix:''),mimeType:format?.mimeType??metadata.mimeType,size:format?undefined:metadata.size?Number(metadata.size):undefined,content:response.data};
     }catch(e){throw safeDriveError(e);}
   }
   async copyFile(input:{fileId:string;name:string;parentFolderId:string;resourceKey?:string}) {

@@ -1,4 +1,5 @@
 import { createCoverValidation } from './coverValidation.js';
+import { automaticDeadline, projectTimingRule } from './planning/deadlines.js';
 import { randomUUID } from 'node:crypto';
 import { queueExternalDesignNotice } from './designExternalMail.js';
 import { habilitarActivacionAmazon } from './activacionAmazon.js';
@@ -89,10 +90,13 @@ export async function solicitarDiseno(proyectoId: string, datos: SolicitudDiseno
     }
     const [f] = await tx.select().from(fichasTrazabilidad).where(eq(fichasTrazabilidad.proyectoId, proyectoId));
     const wi = await crearWorkItemSiNoExiste(tx, { proyectoId, tipo: 'diseno', businessKey: `${datos.tipo}:${datos.solicitudKey}` });
+    const special=datos.tipo==='diagramacion'&&f?.condicionesEspeciales?.some(c=>c==='Diagramación especial'||c==='Diagramación ultra especial');
+    const duration=special?diasReferenciaDiseno(datos.tipo,f?.condicionesEspeciales??null):(await projectTimingRule(tx,proyectoId,datos.tipo==='diagramacion'?'layout':datos.tipo==='muestra_diagramacion'?'design_sample':'cover')).duration;
+    const automatic=duration===null?null:await automaticDeadline(tx,proyectoId,datos.tipo==='diagramacion'?'layout':datos.tipo==='muestra_diagramacion'?'design_sample':'cover',new Date().toISOString(),f?.condicionesEspeciales?.includes('Diagramación especial')&&datos.tipo==='diagramacion'?duration:undefined);
     const [d] = await tx.insert(disenos).values({ proyectoId, workItemId: wi, direccionCreativaId: dc.id, tipo: datos.tipo,
       solicitudKey: datos.solicitudKey, fuenteUrl: datos.fuenteUrl, preparacionConfirmada: true, capitulosMuestra: datos.capitulosMuestra,
       correccionId: datos.correccionId, aprobacionEdicionUrl: datos.aprobacionEdicionUrl,
-      diasReferencia: diasReferenciaDiseno(datos.tipo, f?.condicionesEspeciales ?? null), dueAt: datos.dueAt ? new Date(datos.dueAt) : null }).returning();
+      diasReferencia: duration, dueAt: datos.dueAt ? new Date(datos.dueAt) : automatic }).returning();
     exigir(d, 'No se pudo crear Diseño');
     await evento(tx, d, actor.id, 'DISENO_SOLICITADO', { tipo: d.tipo, dueAt: d.dueAt, diasReferencia: d.diasReferencia });
     return { id: d.id, nueva: true };
@@ -176,7 +180,8 @@ export async function coordinarVersion(id: string, versionId: string, datos: { a
         const [c] = await tx.select().from(direccionesCreativas).where(eq(direccionesCreativas.id, v.revisionCreativaId!));
         exigir(c?.resultadoFinal === 'aprobado' && v.aprobadaInternaEn, 'Faltan verificación creativa y aprobación interna de cubierta');
       }
-      await tx.update(disenoVersiones).set({ enviadaAutorEn: ahora, feedbackAutorDueAt: datos.feedbackAutorDueAt ? new Date(datos.feedbackAutorDueAt) : null }).where(eq(disenoVersiones.id, v.id));
+      const automatic=await automaticDeadline(tx,p.id,d.tipo==='muestra_diagramacion'?'sample_approval':'cover_approval',ahora.toISOString());
+      await tx.update(disenoVersiones).set({ enviadaAutorEn: ahora, feedbackAutorDueAt: datos.feedbackAutorDueAt ? new Date(datos.feedbackAutorDueAt) : automatic }).where(eq(disenoVersiones.id, v.id));
     } else if (datos.accion === 'aprobar_autor') {
       if (v.aprobadaAutorEn) return { ok: true };
       exigir(v.enviadaAutorEn && !v.feedbackEn, 'La versión debe enviarse al autor y no tener ajustes pendientes');
@@ -202,7 +207,8 @@ export async function coordinarVersion(id: string, versionId: string, datos: { a
       const wi = await crearWorkItemSiNoExiste(tx, { proyectoId: p.id, tipo: 'calidad', businessKey: `diseno-version:${v.id}` });
       const contexto = { disenoId: d.id, versionId: v.id, fuenteUrl: d.fuenteUrl, correccionId: d.correccionId, aprobacionEdicionUrl: d.aprobacionEdicionUrl };
       await tx.update(workItems).set({ observaciones: JSON.stringify(contexto) }).where(eq(workItems.id, wi));
-      const [q] = await tx.insert(fichaCalidadFases).values({ fichaId: ficha.id, numeroFase, ronda, pdfUrl: v.enlace, pdfVersion: `V${v.numero}`, fecha: ahora.toISOString().slice(0, 10), workItemId: wi, disenoVersionId: v.id, solicitadoEn: ahora,
+      const dueAt=await automaticDeadline(tx,p.id,numeroFase>=3?'final_review':'quality',ahora.toISOString());
+      const [q] = await tx.insert(fichaCalidadFases).values({ fichaId: ficha.id, numeroFase, ronda, pdfUrl: v.enlace, pdfVersion: `V${v.numero}`, fecha: ahora.toISOString().slice(0, 10), workItemId: wi, disenoVersionId: v.id, solicitadoEn: ahora,dueAt,
         cambiosPorVerificar: anterior ? anterior.comentariosVersion ?? anterior.fase.cantidadComentarios : null,
       }).returning();
       exigir(q, 'No se pudo crear la ronda');

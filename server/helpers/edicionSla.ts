@@ -1,16 +1,11 @@
-// Plazos del subpipeline de Edición — fuente: Proceso de adiestramiento
-// - Especialista editorial (3).docx, §2.3 ("Para el caso de EEC/EF: El
-// editor tendrá 3 días hábiles... el autor tiene 3 días hábiles para
-// feedback"; "tripa completa... el autor tiene 5 días para feedback").
-// Centralizado acá a propósito — "No hardcodear esto en React. Usar
-// dominio/configuración adecuada" (master prompt Fase 5 §36). Mismos
-// valores para los tres servicios con edición (EF/EEC/EET vía CR) — el
-// Manual no distingue plazos de edición por subtipo, a diferencia del
-// SLA de cierre del proyecto (ver GATE-02 y la contradicción documental
-// en docs/arquitectura/12-fase5-auditoria-diferencial.md §5).
-export const DIAS_HABILES_EDICION_CAPITULO = 3;
-export const DIAS_HABILES_FEEDBACK_AUTOR_CAPITULO = 3;
-export const DIAS_HABILES_FEEDBACK_AUTOR_TRIPA = 5;
+// Compatibility facade over the central configuration and calendar.
+// Manual: Editor 3 business days; Author 3/5 days without an explicit business calendar.
+import { ruleFor } from './planning/configuration.js';
+import { addBusinessDate, advanceDays, caracasDay, isBusinessDay } from './planning/calendar.js';
+export const DIAS_HABILES_EDICION_CAPITULO = ruleFor('chapter_edit').duration;
+// Compatibility export names. Author feedback uses CALENDAR_DAYS.
+export const DIAS_HABILES_FEEDBACK_AUTOR_CAPITULO = ruleFor('chapter_feedback').duration;
+export const DIAS_HABILES_FEEDBACK_AUTOR_TRIPA = ruleFor('manuscript_feedback').duration;
 
 // Riesgo objetivo: entrega exigible hoy, todavía bajo responsabilidad de
 // Edición. No se deduce del plazo macro del proyecto ni de un umbral en React.
@@ -31,28 +26,17 @@ export function ajustarPlazoEdicionPorPausas(inicio: string|null, plazo: string|
   day.setUTCDate(day.getUTCDate()+1);
   while(day.toISOString().slice(0,10)<=effective){
     const date=day.toISOString().slice(0,10);
-    if(date<=hoy&&!esFinDeSemana(day)&&pausas.some(p=>date>=p.start&&date<(p.end??sumarDiasHabiles(hoy,1))))effective=sumarDiasHabiles(effective,1);
+    if(date<=hoy&&isBusinessDay(date)&&pausas.some(p=>date>=p.start&&date<(p.end??sumarDiasHabiles(hoy,1))))effective=sumarDiasHabiles(effective,1);
     day.setUTCDate(day.getUTCDate()+1);
   }
   return effective;
-}
-
-function esFinDeSemana(fecha: Date): boolean {
-  const dia = fecha.getUTCDay();
-  return dia === 0 || dia === 6;
 }
 
 // Suma días HÁBILES (lunes a viernes, sin feriados — el Manual no
 // documenta un calendario de feriados propio, así que no se inventa
 // uno) a una fecha ISO 'YYYY-MM-DD'. Devuelve otra fecha ISO.
 export function sumarDiasHabiles(fechaIso: string, diasHabiles: number): string {
-  const fecha = new Date(`${fechaIso}T00:00:00.000Z`);
-  let restantes = diasHabiles;
-  while (restantes > 0) {
-    fecha.setUTCDate(fecha.getUTCDate() + 1);
-    if (!esFinDeSemana(fecha)) restantes -= 1;
-  }
-  return fecha.toISOString().slice(0, 10);
+  return addBusinessDate(fechaIso,diasHabiles);
 }
 
 // Fecha pautada de feedback del autor para UN capítulo — se usa como
@@ -61,11 +45,11 @@ export function sumarDiasHabiles(fechaIso: string, diasHabiles: number): string 
 // actualizarCapituloAutor en server/helpers/capitulos.ts). Nunca
 // sobreescribe un valor ya puesto a mano.
 export function calcularFechaPautadaFeedbackCapitulo(fechaEnvioAutor: string): string {
-  return sumarDiasHabiles(fechaEnvioAutor, DIAS_HABILES_FEEDBACK_AUTOR_CAPITULO);
+  const rule=ruleFor('chapter_feedback');return caracasDay(advanceDays(fechaEnvioAutor,rule.duration,rule.calendar));
 }
 
 // Mismo criterio, para el feedback de TRIPA COMPLETA (plazo distinto:
-// 5 días hábiles, no 3 — ver proyectos.fechaFeedbackTripa).
+// 5 días de calendario, no 3 — ver proyectos.fechaFeedbackTripa).
 export function calcularFechaPautadaFeedbackTripa(fechaEnvio: string): string {
-  return sumarDiasHabiles(fechaEnvio, DIAS_HABILES_FEEDBACK_AUTOR_TRIPA);
+  const rule=ruleFor('manuscript_feedback');return caracasDay(advanceDays(fechaEnvio,rule.duration,rule.calendar));
 }

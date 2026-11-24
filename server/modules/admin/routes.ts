@@ -1,8 +1,11 @@
 import type {FastifyPluginAsync,FastifyReply} from 'fastify';
 import {z} from 'zod';
-import {and,eq} from 'drizzle-orm';
+import {and,eq,sql,desc} from 'drizzle-orm';
 import {db,pool} from '../../db/client.js';
-import {solicitudArchivos,solicitudesArea,workItems,ROLES} from '../../db/schema/index.js';
+import {solicitudArchivos,solicitudesArea,workItems,ROLES,planningPolicies,auditLogs} from '../../db/schema/index.js';
+import { BASE_RULES, REFERENCE_MODELS, serviceRules, validateTimingRules } from '../../helpers/planning/configuration.js';
+import { loadPlanningPolicies } from '../../helpers/planning/policies.js';
+import { policyKey } from '../../helpers/planning/projectPlan.js';
 import {env} from '../../config/env.js';
 import {requireAuth} from '../../middleware/auth.middleware.js';
 import {hasAdminPermission,ADMIN_PERMISSIONS} from '../../../shared/admin.js';
@@ -39,6 +42,23 @@ export const adminRoutes:FastifyPluginAsync=async app=>{
   const e=error as {statusCode?:number;message?:string};const status=e.statusCode??500;return reply.code(status>=400&&status<500?status:500).send({error:status>=400&&status<500?safeAdminData(e.message??'Solicitud inválida'):'No se pudo completar la consulta administrativa',requestId:req.id});
  });
  app.get('/policy',async()=>({permissions:ADMIN_PERMISSIONS,roles:ROLES,editable:false}));
+ app.get('/planificacion',{preHandler:requireAdmin('configuration')},async()=>({defaults:BASE_RULES,models:{EF:serviceRules('EF'),CR_TRIPA:serviceRules('CR','Tripa'),CR_CAPITULO:serviceRules('CR','Capítulo'),SE:serviceRules('SE')},referenceModels:REFERENCE_MODELS,versions:await db.select().from(planningPolicies).orderBy(desc(planningPolicies.createdAt)),calendar:'America/Caracas · lunes a viernes; sin calendario corporativo de feriados'}));
+ app.post('/planificacion',{preHandler:requireAdmin('configuration')},async req=>{
+  const code=z.string().regex(/^[a-z][a-z0-9_]{0,79}$/);
+  const input=z.object({serviceCode:z.string().min(1).max(20),variant:z.enum(['','Tripa','Capítulo']).default(''),expectedVersion:z.number().int().nonnegative(),reason:command.reason,
+   rule:z.object({code,phase:code,label:z.string().trim().min(1).max(160),duration:z.number().min(0).max(3650),calendar:z.enum(['BUSINESS_DAYS','CALENDAR_DAYS']),actor:z.string().trim().min(1).max(120),weight:z.number().min(0).max(3650),dependencies:z.array(code).max(100),source:z.string().trim().min(1).max(1000),provisional:z.string().max(1000).optional()}).strict()}).strict().parse(req.body);
+  adminAssert(!input.rule.dependencies.includes(input.rule.code),'Una actividad no puede depender de sí misma',400);
+  return db.transaction(async tx=>{
+   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${input.serviceCode+':planning'}))`);
+   const [latest]=await tx.select().from(planningPolicies).where(and(eq(planningPolicies.serviceCode,input.serviceCode),eq(planningPolicies.variant,input.variant),eq(planningPolicies.activityCode,input.rule.code))).orderBy(desc(planningPolicies.version)).limit(1);
+   adminAssert((latest?.version??0)===input.expectedVersion,'La configuración cambió. Actualiza antes de guardar.');
+   const policies=await loadPlanningPolicies(tx);
+   try{validateTimingRules(serviceRules(input.serviceCode,input.variant,{...policies.get(policyKey(input.serviceCode,null)),...policies.get(policyKey(input.serviceCode,input.variant)),[input.rule.code]:input.rule}));}catch(e){adminAssert(false,(e as Error).message,400);}
+   const [row]=await tx.insert(planningPolicies).values({serviceCode:input.serviceCode,variant:input.variant,activityCode:input.rule.code,version:input.expectedVersion+1,rule:input.rule,createdBy:req.user!.id}).returning();
+   await tx.insert(auditLogs).values({actorId:req.user!.id,accion:'PLANNING_POLICY_VERSION_CREATED',entityType:'servicio',entityId:row!.id,detalles:{serviceCode:input.serviceCode,variant:input.variant,activityCode:input.rule.code,version:row!.version,reason:input.reason}});
+   return row;
+  });
+ });
  app.get('/inicio',async()=>adminHome());
  app.get('/proyectos',async req=>adminProjects(projectFilters.parse(req.query)));
  app.get('/pipeline',async req=>adminProjects(projectFilters.parse(req.query)));

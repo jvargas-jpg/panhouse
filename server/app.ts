@@ -1,4 +1,5 @@
 import { projectGuideRoutes } from './routes/projectGuide.routes.js';
+import { projectEventsRoutes } from './routes/projectEvents.routes.js';
 import { publicRoleData } from './db/roleCompatibility.js';
 import { validacionesRoutes } from './routes/validaciones.routes.js';
 import { disenoRoutes } from './routes/diseno.routes.js';
@@ -48,10 +49,11 @@ import { projectWorkspaceRoutes } from './modules/project-workspaces/routes.js';
 import {enforceSessionContext} from './middleware/auth.middleware.js';
 import {adminRoutes} from './modules/admin/routes.js';
 import {authorPortalRoutes} from './routes/authorPortal.routes.js';
+import {authorPortalEventsRoutes} from './routes/authorPortalEvents.routes.js';
 import {guardLegacyAuthorDecision} from './helpers/authorLegacyGuard.js';
 import type { CorporateDriveOperation } from './modules/integrations/google-drive/corporate.js';
 
-export function buildApp(options: { validationDrive?: CorporateDriveOperation } = {}) {
+export function buildApp(options: { validationDrive?: CorporateDriveOperation; preparationDrive?:CorporateDriveOperation } = {}) {
   const app = Fastify({
     logger: process.env.NODE_ENV === 'test' ? false : {
       serializers: { req: request => ({ method:request.method, url:safeRequestUrl(request.url), hostname:request.hostname,
@@ -62,6 +64,8 @@ export function buildApp(options: { validationDrive?: CorporateDriveOperation } 
 
   app.register(cookie);
   app.register(authorPortalRoutes,{prefix:'/api/autor'});
+  app.register(authorPortalEventsRoutes,{prefix:'/api/autor'});
+  app.register(projectEventsRoutes,{prefix:'/api'});
   app.addHook('preHandler',enforceSessionContext);
   app.addHook('preHandler',guardLegacyAuthorDecision);
   app.addHook('preSerialization', (request, _reply, payload, done) => { done(null,publicRoleData(financialResponseForRole(request, payload))); });
@@ -69,7 +73,7 @@ export function buildApp(options: { validationDrive?: CorporateDriveOperation } 
   app.register(googleDriveRoutes, { prefix: '/api' });
   app.register(projectWorkspaceRoutes, { prefix: '/api' });
   app.register(monthlyGoalsRoutes, { prefix: '/api/monthly-goals' });
-  app.register(operacionEspecialistaRoutes, { prefix: '/api' });
+  app.register(operacionEspecialistaRoutes, { prefix: '/api',drive:options.preparationDrive });
 
   app.register(authRoutes, { prefix: '/api/auth' });
   app.register(autoresRoutes, { prefix: '/api/autores' });

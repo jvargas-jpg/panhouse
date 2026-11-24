@@ -1,5 +1,6 @@
 // Mismo sistema SVG del CRM existente; sin dependencias ni iconos de emoji.
 const PATHS = {
+  candado: 'M5 10h14v11H5zM8 10V6a4 4 0 018 0v4m-4 5v2',
   cerrar: 'M6 6l12 12M6 18 18 6',
   menu: 'M4 6h16M4 12h16M4 18h16',
   comentarios:'M21 11a9 9 0 01-9 9H4l-3 2 2-6a9 9 0 1118-5ZM7 10h.01M12 10h.01M17 10h.01',

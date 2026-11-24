@@ -1,0 +1,24 @@
+{
+  "checks": [
+    "Completed preparation is green and can be consulted",
+    "Available correction is white and clickable",
+    "Creative stage is locked and explains missing title",
+    "Locked stage does not navigate",
+    "Available stage opens its actual operation",
+    "Completed stage opens saved history",
+    "tablet: parallel branches use a connected vertical spine",
+    "mobile: parallel branches use a connected vertical spine",
+    "Saving confirmed titles unlocks Creative through normal server polling",
+    "Newly unlocked Creative stage opens its real operation",
+    "No browser runtime errors"
+  ],
+  "screens": [
+    "desktop",
+    "desktop-branches",
+    "desktop-full-map",
+    "tablet-branches",
+    "mobile-branches",
+    "desktop-creative-unlocked"
+  ],
+  "errors": []
+}

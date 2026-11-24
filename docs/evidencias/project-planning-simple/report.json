@@ -1,0 +1,30 @@
+{
+  "checks": [
+    "primer_contacto selects its own heading",
+    "primer_contacto shows normal",
+    "Compact general GAP is present",
+    "Ghost service duration stays at 180 days",
+    "Old large metrics are absent",
+    "Desktop summary is compact",
+    "Contact uses the configured 24-hour deadline",
+    "edicion selects its own heading",
+    "edicion shows late",
+    "Compact general GAP is present",
+    "Ghost service duration stays at 180 days",
+    "Old large metrics are absent",
+    "Desktop summary is compact",
+    "Editing clock identifies the current chapter",
+    "No horizontal overflow at 768px",
+    "Compact summary at 768px",
+    "No horizontal overflow at 375px",
+    "Compact summary at 375px",
+    "No browser runtime errors"
+  ],
+  "screens": [
+    "contacto-verde.png",
+    "edicion-roja.png",
+    "768.png",
+    "375.png"
+  ],
+  "errors": []
+}

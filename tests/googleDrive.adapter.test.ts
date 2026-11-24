@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OAuth2Client } from 'google-auth-library';
-const sdk=vi.hoisted(()=>({files:{copy:vi.fn(),create:vi.fn(),list:vi.fn(),get:vi.fn(),delete:vi.fn(),generateIds:vi.fn()},about:{get:vi.fn()},permissions:{create:vi.fn(),list:vi.fn()}}));
+import { Readable } from 'node:stream';
+const sdk=vi.hoisted(()=>({files:{export:vi.fn(),copy:vi.fn(),create:vi.fn(),list:vi.fn(),get:vi.fn(),delete:vi.fn(),generateIds:vi.fn()},about:{get:vi.fn()},permissions:{create:vi.fn(),list:vi.fn()}}));
 vi.mock('@googleapis/drive',()=>({drive:vi.fn(()=>sdk)}));
 import { GoogleDriveAdapter, FOLDER_MIME } from '../server/modules/integrations/google-drive/adapter.js';
 
@@ -33,7 +34,7 @@ describe('Google Drive · adapter oficial mockeado',()=>{
   it('carga un documento como archivo de la app en la carpeta autorizada usando el adaptador existente',async()=>{
     sdk.files.create.mockResolvedValue({data:{...file,mimeType:'application/pdf'}});
     const result=await adapter.uploadFile({name:'Entrega.pdf',mimeType:'application/pdf',parentFolderId:'unit-parent',content:Buffer.from('contenido')});
-    expect(result.providerFileId).toBe('unit-file');expect(sdk.files.create).toHaveBeenCalledWith(expect.objectContaining({requestBody:{name:'Entrega.pdf',mimeType:'application/pdf',parents:['unit-parent']},media:{mimeType:'application/pdf',body:expect.anything()}}));
+    expect(result.providerFileId).toBe('unit-file');expect(sdk.files.create).toHaveBeenCalledWith(expect.objectContaining({requestBody:{name:'Entrega.pdf',mimeType:'application/pdf',parents:['unit-parent']},media:{mimeType:'application/pdf',body:expect.anything()}}),expect.objectContaining({timeout:1800000,retry:false}));
   });
   it('recupera únicamente carpetas de smoke etiquetadas por la app',async()=>{
     sdk.files.list.mockResolvedValue({data:{files:[]}});await adapter.listFolders({testRootsOnly:true});
@@ -71,6 +72,28 @@ describe('Google Drive · adapter oficial mockeado',()=>{
     sdk.files.copy.mockResolvedValue({data:{...file,mimeType:'video/mp4'}});
     await adapter.copyFile({fileId:'unit-file',name:'Grabación',parentFolderId:'unit-parent',resourceKey:'key'});
     expect(sdk.files.copy).toHaveBeenCalledWith(expect.objectContaining({fileId:'unit-file',requestBody:{name:'Grabación',parents:['unit-parent']}}),{headers:{'X-Goog-Drive-Resource-Keys':'unit-file/key'}});
+  });
+  it('descarga un archivo binario por streaming con permisos y clave de recurso',async()=>{
+    const content=Readable.from(Buffer.from('%PDF-1.7\nsource'));
+    sdk.files.get.mockResolvedValueOnce({data:{id:'source-id',name:'Diagnóstico.pdf',mimeType:'application/pdf',size:'15',capabilities:{canDownload:true}}}).mockResolvedValueOnce({data:content});
+    const result=await adapter.downloadFile({fileId:'source-id',resourceKey:'resource-key'});
+    expect(result).toMatchObject({name:'Diagnóstico.pdf',mimeType:'application/pdf',size:15,content});
+    expect(sdk.files.get).toHaveBeenLastCalledWith({fileId:'source-id',alt:'media',supportsAllDrives:true},expect.objectContaining({responseType:'stream',headers:{'X-Goog-Drive-Resource-Keys':'source-id/resource-key'}}));
+  });
+  it.each([
+    ['application/vnd.google-apps.document','application/vnd.openxmlformats-officedocument.wordprocessingml.document','.docx'],
+    ['application/vnd.google-apps.spreadsheet','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','.xlsx'],
+  ])('exporta %s antes de subirlo como archivo al proyecto',async(original,mimeType,extension)=>{
+    sdk.files.get.mockResolvedValue({data:{id:'source-id',name:'Gemini',mimeType:original,capabilities:{canDownload:true}}});
+    const content=Readable.from(Buffer.from('PK-export'));sdk.files.export.mockResolvedValue({data:content});
+    const result=await adapter.downloadFile({fileId:'source-id'});
+    expect(result).toMatchObject({name:'Gemini'+extension,mimeType,content});
+    expect(sdk.files.export).toHaveBeenCalledWith({fileId:'source-id',mimeType},expect.objectContaining({responseType:'stream'}));
+  });
+  it.each([{mimeType:FOLDER_MIME},{mimeType:'application/vnd.google-apps.shortcut'},{mimeType:'application/pdf',trashed:true},{mimeType:'application/pdf',capabilities:{canDownload:false}}])('no descarga carpetas, accesos directos, papelera ni archivos con descarga deshabilitada (%j)',async invalid=>{
+    sdk.files.get.mockResolvedValue({data:{id:'source-id',name:'Archivo',...invalid}});
+    await expect(adapter.downloadFile({fileId:'source-id'})).rejects.toMatchObject({code:'INVALID_RESPONSE',statusCode:400});
+    expect(sdk.files.get).toHaveBeenCalledTimes(1);expect(sdk.files.export).not.toHaveBeenCalled();
   });
   it('importa video público por streaming y conserva el destino, MIME y extensión',async()=>{
     const fetchMock=vi.fn().mockResolvedValue(new Response('video-bytes',{headers:{'content-type':'video/mp4'}}));

@@ -1,0 +1,13 @@
+{
+  "checks": [
+    "New project opens welcome directly",
+    "Ready folders open contact instead of the timeline",
+    "Continue advances from saved contact directly to schedules",
+    "Editing stays linear while waiting",
+    "Divergence after editing opens the timeline",
+    "A branch can be opened explicitly",
+    "Explicit timeline navigation remains available",
+    "No browser runtime errors"
+  ],
+  "errors": []
+}
