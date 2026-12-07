@@ -1,11 +1,13 @@
 import {listCreativeProjects,getCreativeProjectDetail,getCreativeProjectConcept} from '../helpers/creativePortfolio.js';
+import {creativeMeetingFile} from '../helpers/creativeMeeting.js';
+import {AuthorPortalError} from '../helpers/authorPortal.js';
 import {listCreativeRequests,getCreativeRequestDetail,decideCreativeRequest} from '../helpers/creativeRequests.js';
 import {listCreativeWork} from '../helpers/creativeInbox.js';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/client.js';
-import { direccionesCreativas, fichaDisenoPropuestas, proyectos } from '../db/schema/index.js';
+import {creativeWorkflows, direccionesCreativas, fichaDisenoPropuestas, proyectos } from '../db/schema/index.js';
 import {
   agregarConceptoPortada,
   aprobarConceptoRrpp,
@@ -58,6 +60,7 @@ const conceptoSchema = z.object({
 
 const rrppSchema = z.object({
   aprobar: z.boolean(),
+  fileId:z.string().uuid().optional(),
   observaciones: z.string().nullable().optional(),
 });
 
@@ -103,12 +106,18 @@ async function verificarAccesoAPropuesta(
 export async function direccionCreativaRoutes(app: FastifyInstance) {
   app.setErrorHandler((error,_req,reply)=>{
     if(error instanceof CreativeError)return reply.code(error.status).send({error:error.message});
+    if(error instanceof AuthorPortalError)return reply.code(error.status).send({error:error.message});
     if(error instanceof z.ZodError)return reply.code(400).send({error:'Revisa los datos de la entrega creativa.'});
     const known=error as {statusCode?:number;message?:string};
     if(known.statusCode&&known.statusCode<500)return reply.code(known.statusCode).send({error:known.message});
     app.log.error(error);return reply.code(500).send({error:'No se pudo completar la operación creativa.'});
   });
   const leader=[requireAuth,requireRole('lider_creativo')];
+  app.get('/solicitudes/:id/archivos/:fileId',{preHandler:requireAuth},async(req,reply)=>{
+    const p=z.object({id:z.string().uuid(),fileId:z.string().uuid()}).parse(req.params),file=await creativeMeetingFile(p.id,p.fileId,req.user!);
+    reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff').header('Content-Security-Policy',"sandbox; default-src 'none'").header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+    return reply.type(file.mimeType).send(file.content);
+  });
   const requestQuery=z.object({status:z.enum(['PENDING','ACCEPTED','REJECTED','CANCELLED','ALL']).optional(),service:z.string().uuid().optional(),specialist:z.string().uuid().optional(),
     search:z.string().trim().max(200).optional(),date:z.enum(['today','week','range']).optional(),from:z.string().date().optional(),to:z.string().date().optional(),
     page:z.coerce.number().int().min(1).max(100000).optional(),pageSize:z.coerce.number().refine(n=>[10,25,50].includes(n)).optional()}).strict().refine(v=>!v.from||!v.to||v.from<=v.to,'Rango de fechas inválido.');
@@ -164,6 +173,11 @@ export async function direccionCreativaRoutes(app: FastifyInstance) {
     const params = request.params as { id?: string };
     if (!params.id || !z.string().uuid().safeParse(params.id).success) return;
     const [dc] = await db.select().from(direccionesCreativas).where(eq(direccionesCreativas.id, params.id));
+    if(dc&&/\/(reunion|brief|brief-autor|conceptos(?:\/entregar|\/[^/]+)?)$/.test(request.url.split('?')[0]!)){
+      const access=await verificarAccesoADireccionCreativa(dc.id,request.user!);if(!access.ok)return reply.code(access.status).send({error:access.error});
+      const [guided]=await db.select({id:creativeWorkflows.requestId}).from(creativeWorkflows).where(eq(creativeWorkflows.requestId,dc.id));
+      if(guided)return reply.code(409).send({error:'Este proyecto utiliza la guía creativa. Registra la reunión, el brief firmado y las propuestas desde su guía.'});
+    }
     if (dc?.tipo === 'revision_cubierta' && !request.url.endsWith('/asignar')) {
       return reply.code(403).send({ error: 'Las revisiones de cubierta se resuelven mediante Diseño, por versión y responsable' });
     }
@@ -290,7 +304,7 @@ export async function direccionCreativaRoutes(app: FastifyInstance) {
     if (!body) return;
     if (!request.user) return reply.code(401).send({ error: 'No autenticado' });
 
-    const resultado = await aprobarConceptoRrpp(params.propuestaId, body, request.user.id);
+    const resultado = await workflowRrppDecision(params.propuestaId, body, request.user)??await aprobarConceptoRrpp(params.propuestaId, body, request.user.id);
     if (!resultado.ok) return reply.code(resultado.status).send({ error: resultado.error });
     return reply.send({ ok: true });
   });
@@ -342,3 +356,4 @@ export async function direccionCreativaRoutes(app: FastifyInstance) {
     return reply.send({ ok: true });
   });
 }
+import {workflowRrppDecision} from '../helpers/creativeWorkflow.js';

@@ -21,6 +21,7 @@ export interface ProyectoRrpp {
   id: string;
   codigo: string;
   nombre: string;
+  titulo?: string | null;
   autores: { nombre: string }[];
   servicio: { codigo: string; nombre: string };
   subtipoCrudo: string | null;
@@ -49,11 +50,15 @@ const ACTIVIDAD = {
   CONCEPTOS_ENTREGADOS: 'Conceptos de portada enviados',
   CONCEPTO_APROBADO_RRPP: 'Concepto de portada aprobado',
   CONCEPTO_DEVUELTO_RRPP: 'Concepto devuelto con observaciones',
+  CREATIVE_WORKFLOW_SUBMIT_COVERS: 'Propuestas de portada recibidas del Líder Creativo',
+  CREATIVE_WORKFLOW_REVISE_COVER: 'Nueva versión de portada recibida',
 } as const;
 const ES_CREATIVA = [
   'CONCEPTOS_ENTREGADOS',
   'CONCEPTO_APROBADO_RRPP',
   'CONCEPTO_DEVUELTO_RRPP',
+  'CREATIVE_WORKFLOW_SUBMIT_COVERS',
+  'CREATIVE_WORKFLOW_REVISE_COVER',
 ];
 
 export async function obtenerDashboardRrpp(ahora = new Date()) {
@@ -131,6 +136,7 @@ export async function obtenerDashboardRrpp(ahora = new Date()) {
         id: f.proyecto.id,
         codigo: f.proyecto.codigo,
         nombre: nombres.map((a) => a.nombre).join(', '),
+        titulo: f.proyecto.tituloDefinitivo??f.proyecto.titulo,
         autores: nombres,
         servicio: f.servicio,
         subtipoCrudo: f.ficha.ingresoServicioSubtipoCrudo,
@@ -210,7 +216,7 @@ export async function obtenerDashboardRrpp(ahora = new Date()) {
       p.tipo !== 'concepto_portada' ||
       p.fechaCierre ||
       ['completado', 'cancelado'].includes(p.workItemEstado) ||
-      p.estado === 'Devuelta por RRPP'
+        ['Devuelta por RRPP','Borrador','No seleccionada'].includes(p.estado??'')
     )
       continue;
     let grupo = conceptos.get(p.direccionCreativaId);
@@ -314,7 +320,7 @@ export async function obtenerDashboardRrpp(ahora = new Date()) {
       lanzamientos: lanzamientos.length,
     },
     ingresos,
-    conceptos: [...conceptos.values()],
+    conceptos: [...conceptos.values()].sort((a,b)=>b.actualizadoAt.localeCompare(a.actualizadoAt)||a.direccionId.localeCompare(b.direccionId)),
     lanzamientos,
     periodoLanzamientos: { desde, hasta },
     actividad: visibles

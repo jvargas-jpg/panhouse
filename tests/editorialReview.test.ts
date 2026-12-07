@@ -50,7 +50,8 @@ async function fixture(chapterCount=1){
   const decide=(id:string,input:object={decision:'approved'})=>call('POST',`/api/autor/approvals/${id}/editorial-decision`,'author',input);
   const guide=async()=>{const r=await call('GET',`/api/editores/proyectos/${p.id}/guia`);expect(r.statusCode,r.body).toBe(200);return r.json();};
   const approveChapter=async(number=1)=>{const r=await send({chapterNumber:number});expect(r.statusCode,r.body).toBe(200);const d=await decide(r.json().id);expect(d.statusCode,d.body).toBe(200);return r.json().id as string;};
-  return {app,p,editor,author,specialist,call,send,decide,guide,approveChapter};
+  const continueAudio=async()=>{const r=await call('POST',`/api/editores/proyectos/${p.id}/audiocapitulos/continuar`,'editor',{});expect(r.statusCode,r.body).toBe(200);};
+  return {app,p,editor,author,specialist,call,send,decide,guide,approveChapter,continueAudio};
 }
 describe('Guía de edición: capítulos, tripa y títulos',()=>{
   it('presenta Audiocapítulos tras el kit y recuerda Continuar sin exigir ni fabricar audios',async()=>{
@@ -61,6 +62,9 @@ describe('Guía de edición: capítulos, tripa y títulos',()=>{
       expect((await f.call('POST',`/api/editores/proyectos/${randomUUID()}/audiocapitulos/continuar`,'editor',{})).statusCode).toBe(404);
       await f.approveChapter();
       let g=await f.guide();expect(g.currentStep).toBe('audio');expect(g.audioStepContinuedAt).toBeNull();
+      const premature=await f.send({kind:'manuscript',chaptersConfirmed:true});expect(premature.statusCode,premature.body).toBe(409);
+      expect(premature.json().error).toContain('Audiocapítulos');
+      expect((await f.guide()).audioStepContinuedAt).toBeNull();
       const uploads=drive.uploads.mock.calls.length;
       const continued=await f.call('POST',endpoint,'editor',{});expect(continued.statusCode,continued.body).toBe(200);
       g=await f.guide();expect(g.currentStep).toBe('manuscript');expect(g.assets.some((a:any)=>a.slot==='audio')).toBe(false);
@@ -91,6 +95,7 @@ describe('Guía de edición: capítulos, tripa y títulos',()=>{
       }
       const guide=await f.guide();expect(guide.kitComplete).toBe(true);expect(guide.assets.every((a:any)=>a.omitUpload)).toBe(true);
       expect(guide.chapters[0].latest).toMatchObject({metadata:{omitUpload:true},file:null});
+      await f.continueAudio();
       const manuscript=await f.send({kind:'manuscript',file:undefined,omitUpload:true,chaptersConfirmed:true});expect(manuscript.statusCode,manuscript.body).toBe(200);
       expect((await f.decide(manuscript.json().id,{decision:'changes_requested',omitUpload:true})).statusCode).toBe(200);
       const manuscript2=await f.send({kind:'manuscript',file:undefined,omitUpload:true,chaptersConfirmed:true,expectedVersion:1});expect(manuscript2.statusCode,manuscript2.body).toBe(200);
@@ -140,6 +145,7 @@ describe('Guía de edición: capítulos, tripa y títulos',()=>{
       const chapterFolder=drive.items.get(drive.uploads.mock.calls.at(-1)![0].parentFolderId);expect(drive.items.get(chapterFolder.parents[0]).name).toBe('Capítulos con feedback aplicado');
       drive.download.mockResolvedValueOnce({name:'Capítulo.mp3',mimeType:'audio/mpeg',content:Readable.from(Buffer.from('ID3-audio'))});
       const audio=await f.call('POST',`/api/editores/proyectos/${f.p.id}/documentos`,'editor',{slot:'audio',chapterNumber:1,driveUrl,requestKey:randomUUID()});expect(audio.statusCode,audio.body).toBe(200);
+      await f.continueAudio();
       const before=drive.uploads.mock.calls.length;
       const m=await f.send({kind:'manuscript',file:undefined,driveUrl,chaptersConfirmed:true});expect(m.statusCode,m.body).toBe(200);
       expect((await f.decide(m.json().id,{decision:'changes_requested',driveUrl})).statusCode).toBe(200);
@@ -206,6 +212,9 @@ describe('Guía de edición: capítulos, tripa y títulos',()=>{
       }
       const changed=await f.call('POST',`/api/editores/proyectos/${f.p.id}/documentos`,'editor',{slot:'dedication',requestKey:randomUUID(),file});expect(changed.json().version).toBe(2);
       const guide=await f.guide();expect(guide.kitComplete).toBe(true);expect(guide.assets.filter((a:any)=>a.slot==='dedication')).toHaveLength(2);
+      expect(guide.currentStep).toBe('audio');expect(guide.audioStepContinuedAt).toBeNull();
+      expect((await f.send({kind:'manuscript',chaptersConfirmed:true})).statusCode).toBe(409);
+      await f.continueAudio();
       expect((await f.send({kind:'manuscript',chaptersConfirmed:true})).statusCode).toBe(200);
     }finally{await f.app.close();}
   });
@@ -231,7 +240,7 @@ describe('Guía de edición: capítulos, tripa y títulos',()=>{
   });
   it('admite entre uno y cinco títulos y el Autor solo puede aprobar una propuesta vigente',async()=>{
     const f=await fixture();try{
-      await f.approveChapter();const m=await f.send({kind:'manuscript',chaptersConfirmed:true});await f.decide(m.json().id);
+      await f.approveChapter();await f.continueAudio();const m=await f.send({kind:'manuscript',chaptersConfirmed:true});await f.decide(m.json().id);
       const send=(titles:string[])=>f.send({kind:'titles',file:undefined,chapterNumber:undefined,expectedVersion:0,proposedTitles:titles});
       expect((await send([])).statusCode).toBe(400);expect((await send(['Uno','Dos','Tres','Cuatro','Cinco','Seis'])).statusCode).toBe(400);
       const titles=await send(['Un único título']);expect(titles.statusCode,titles.body).toBe(200);
@@ -279,6 +288,7 @@ describe('Guía de edición: capítulos, tripa y títulos',()=>{
       await f.approveChapter(1);
       const blocked=await f.send({kind:'manuscript',chapterNumber:undefined,proposedTitles:['Primer título'],chaptersConfirmed:true});expect(blocked.statusCode,blocked.body).toBe(409);
       await f.approveChapter(2);expect((await f.guide()).currentStep).toBe('audio');
+      await f.continueAudio();
       const r=await f.send({kind:'manuscript',chapterNumber:undefined,proposedTitles:['Primer título','Otra propuesta'],chaptersConfirmed:true});expect(r.statusCode,r.body).toBe(200);
       const g=await f.guide();expect(g.manuscript.status).toBe('pending');expect(g.titles).toBeNull();
       expect((await f.send({chapterNumber:3})).statusCode).toBe(409);
@@ -287,6 +297,7 @@ describe('Guía de edición: capítulos, tripa y títulos',()=>{
   it('tripa con feedback vuelve como v2; después permite rechazar títulos sin comentario y elegir nuevos',async()=>{
     const f=await fixture();try{
       await f.approveChapter();
+      await f.continueAudio();
       const before=drive.uploads.mock.calls.length;
       const first=await f.send({kind:'manuscript',chapterNumber:undefined,proposedTitles:['La memoria','El camino'],chaptersConfirmed:true});expect(first.statusCode,first.body).toBe(200);
       expect((await f.decide(first.json().id,{decision:'changes_requested',file,feedback:'Unificar el cierre'})).statusCode).toBe(200);

@@ -31,7 +31,7 @@ export function RrppHomePage() {
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
-    refetchInterval: 60000,
+    refetchInterval: 15000,
   });
   const vistaParam = params.get('vista');
   const vista: VistaRrpp =
@@ -51,7 +51,7 @@ export function RrppHomePage() {
             tabParam === 'lanzamientos' ||
             tabParam === 'todos'
           ? tabParam
-          : 'ingresos';
+          : tabParam === 'ingresos' ? 'ingresos' : 'todos';
   const estadoParam = params.get('estado');
   const estado =
     vista !== 'proyectos' &&
@@ -90,7 +90,7 @@ export function RrppHomePage() {
     void query.refetch();
   };
   if (vista === 'ingresos') return <Navigate to={`/rrpp/ingresos${estado ? `?estado=${estado}` : ''}`} replace />;
-  if (vista === 'proyectos') return <Navigate to={`/rrpp/proyectos${params.get('proyecto') ? `?proyecto=${encodeURIComponent(params.get('proyecto')!)}` : ''}`} replace />;
+  if (vista === 'proyectos') {const destino=new URLSearchParams();for(const key of ['proyecto','tab'])if(params.get(key))destino.set(key,params.get(key)!);return <Navigate to={`/rrpp/proyectos${destino.size?'?'+destino.toString():''}`} replace />;}
   if (vistaParam === 'lanzamientos') return <Navigate to={`/rrpp/lanzamientos${params.get('proyecto') ? `?proyecto=${encodeURIComponent(params.get('proyecto')!)}` : ''}`} replace />;
   if (usuario && usuario.rol !== 'rrpp')
     return (
@@ -100,7 +100,7 @@ export function RrppHomePage() {
     );
   return (
     <CrmSidebarLayout
-      nav={<RrppSidebarNav vista={vista} />}
+      nav={<RrppSidebarNav vista={vista==='inicio'&&tab==='conceptos'?'portadas':vista} />}
 
 
       contentMaxWidth="max-w-[1600px]"
@@ -181,7 +181,7 @@ export function RrppHomePage() {
                 {query.data.actividad.map((a) => (
                   <li key={a.id} className="py-3">
                     <Link
-                      to={`/proyectos/${a.proyecto.id}/ficha`}
+                      to={a.contexto==='conceptos'?`/rrpp/proyectos?proyecto=${a.proyecto.id}&tab=conceptos`:`/proyectos/${a.proyecto.id}/ficha`}
                       className="text-sm font-semibold text-gray-900 hover:underline"
                     >
                       {a.titulo}

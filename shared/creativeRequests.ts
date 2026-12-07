@@ -10,6 +10,7 @@ export interface CreativeRequestSummary {
 }
 export interface CreativeRequestPage {items:CreativeRequestSummary[];total:number;page:number;pageSize:number;counts:{all:number;statuses:Partial<Record<CreativeRequestStatus,number>>;pending:number;actionableWork:number;services:{id:string;label:string;count:number}[];specialists:{id:string;label:string;count:number}[]}}
 export interface CreativeRequestDetail {
+ meetingForm?:import('./creativeMeeting.js').CreativeMeetingRecord|null;
  summary:CreativeRequestSummary;description:string;descriptionSource:'SPECIALIST'|'WORKFLOW';
  gates:{key:string;label:string;met:boolean;required:boolean;detail:string}[];
  canAccept:boolean;canReject:boolean;blockedReason:string|null;conversionLabel:string;

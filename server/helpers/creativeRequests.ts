@@ -12,6 +12,8 @@ import {creativeSourceSql} from './creativeInbox.js';
 import {workspaceSummaries} from '../modules/project-workspaces/queries.js';
 import type {Tx} from './tx.js';
 import type {CreativeRequestDetail,CreativeRequestFilters,CreativeRequestPage,CreativeRequestSummary} from '../../shared/creativeRequests.js';
+import type {CreativeMeetingInput} from '../../shared/creativeMeeting.js';
+import {readCreativeMeetingForm,saveCreativeMeetingForm} from './creativeMeeting.js';
 
 export const CREATIVE_REQUEST_TYPE={type:'CREATIVE_MEETING_REQUEST' as const,label:'Reunión creativa',summary:'Activación de reunión, brief y conceptualización del proyecto.',conversion:'Registrar reunión creativa y elaborar el brief'};
 const fail=(statusCode:number,message:string):never=>{throw Object.assign(new Error(message),{statusCode});};
@@ -59,7 +61,7 @@ export async function listCreativeRequests(userId:string,f:CreativeRequestFilter
  const page=f.page??1,pageSize=f.pageSize??10;
  const result=await db.execute<{payload:{rows:RequestRow[];total:number;counts:CreativeRequestPage['counts']}}>(sql`${requestSource()}, scoped as(select * from request_context where ${visible(userId)}),
  filtered as(select * from scoped where true ${search} ${date} ${service} ${specialist} ${status}),totals as(select count(*)::int as total from filtered),
- paged as(select * from filtered order by (status='PENDING') desc,requested_at,id limit ${pageSize} offset ((least(${page},greatest(1,ceil((select total from totals)::numeric/${pageSize})))::int-1)*${pageSize}))
+ paged as(select * from filtered order by (status='PENDING') desc,requested_at desc,id desc limit ${pageSize} offset ((least(${page},greatest(1,ceil((select total from totals)::numeric/${pageSize})))::int-1)*${pageSize}))
  select json_build_object('rows',coalesce((select json_agg(paged) from paged),'[]'::json),'total',(select total from totals),'counts',json_build_object(
  'all',(select count(*) from scoped where true ${search} ${date} ${service} ${specialist}),
  'statuses',coalesce((select json_object_agg(status,n) from(select status,count(*) as n from scoped where true ${search} ${date} ${service} ${specialist} group by status)x),'{}'::json),
@@ -83,12 +85,12 @@ export async function getCreativeRequestDetail(id:string,userId:string):Promise<
  // Preparación links are explicitly labelled as operational context, never as a creative meeting transcript.
  for(const [key,name,url] of [['transcription','Transcripción de reunión operativa',preparation?.transcripcionUrl],['minutes','Minuta de preparación',preparation?.minutaUrl],['recording','Grabación de reunión operativa',preparation?.grabacionUrl]] as const){const valid=safeUrl(url??null);if(valid)materials.push({key,name,kind:'Enlace registrado',url:valid,sizeBytes:null});}
  const pending=r.status==='PENDING',blocked=['culminado','retirado'].includes(r.project_state)?'El proyecto editorial está cerrado.':gate.desbloqueado?null:gate.motivo??'El proyecto aún no cumple el gate para activar la reunión creativa.';
- return {summary:summary(r,userId),description:r.descripcion??CREATIVE_REQUEST_TYPE.summary,descriptionSource:r.descripcion?'SPECIALIST':'WORKFLOW',
- gates:[{key:'title',label:'Título definitivo',met:!!r.titulo_definitivo?.trim(),required:true,detail:r.titulo_definitivo?.trim()||'Falta confirmar el título.'},{key:'subtitle',label:'Subtítulo definitivo',met:!!r.subtitulo_definitivo?.trim(),required:true,detail:r.subtitulo_definitivo?.trim()||'Falta confirmar el subtítulo.'},{key:'service',label:'Momento del servicio',met:evaluarMomentoServicioCreativo(r.service_code,r.fecha_feedback_tripa).desbloqueado,required:true,detail:evaluarMomentoServicioCreativo(r.service_code,r.fecha_feedback_tripa).motivo??'Habilitado por la regla del servicio.'}],
+ return {meetingForm:await readCreativeMeetingForm(r.id),summary:summary(r,userId),description:r.descripcion??CREATIVE_REQUEST_TYPE.summary,descriptionSource:r.descripcion?'SPECIALIST':'WORKFLOW',
+ gates:[{key:'title',label:'Título definitivo',met:!!r.titulo_definitivo?.trim(),required:true,detail:r.titulo_definitivo?.trim()||'Falta confirmar el título.'},{key:'subtitle',label:'Subtítulo',met:true,required:false,detail:r.subtitulo_definitivo?.trim()||'Consulta la elección en el formulario.'},{key:'service',label:'Momento del servicio',met:evaluarMomentoServicioCreativo(r.service_code,r.fecha_feedback_tripa).desbloqueado,required:true,detail:evaluarMomentoServicioCreativo(r.service_code,r.fecha_feedback_tripa).motivo??'Habilitado por la regla del servicio.'}],
  canAccept:pending&&!blocked,canReject:pending,blockedReason:pending?blocked:null,conversionLabel:CREATIVE_REQUEST_TYPE.conversion,materials,activity:events.map(e=>({id:e.id,label:creativeRequestEvents[e.action]!,actor:e.actor??'Actor no registrado',at:e.at.toISOString()})),workspace:{rootUrl:ready?workspace.rootFolderUrl:null,designUrl:design?.url??null}};
 }
 
-export async function createCreativeMeetingRequest(projectId:string,actorId:string):Promise<string>{
+export async function createCreativeMeetingRequest(projectId:string,actorId:string,input?:CreativeMeetingInput):Promise<string>{
  return db.transaction(async tx=>{
   const [p]=await tx.select().from(proyectos).where(eq(proyectos.id,projectId)).for('update');if(!p)return fail(404,'Proyecto no encontrado.');
   const [actor]=await tx.select().from(users).where(eq(users.id,actorId));if(actor?.rol!=='especialista'||!actor.activo||await obtenerEspecialistaActual(p.id,p.especialistaId,tx)!==actorId)return fail(403,'Solo el Especialista vigente puede solicitar esta intervención.');
@@ -98,6 +100,7 @@ export async function createCreativeMeetingRequest(projectId:string,actorId:stri
   if(previous){const [wi]=previous.workItemId?await tx.select().from(workItems).where(eq(workItems.id,previous.workItemId)):[];if(previous.estado!=='resuelta'||!wi||!['completado','cancelado'].includes(wi.estado))return previous.id;}
   const [legacy]=await tx.select({id:direccionesCreativas.id}).from(direccionesCreativas).innerJoin(workItems,eq(workItems.id,direccionesCreativas.workItemId)).where(and(eq(direccionesCreativas.proyectoId,p.id),eq(direccionesCreativas.tipo,'concepto_portada'),isNull(direccionesCreativas.fechaCierre),sql`${workItems.estado} not in ('completado','cancelado')`)).limit(1);if(legacy)return legacy.id;
   const [request]=await tx.insert(solicitudesArea).values({proyectoId:p.id,tipo:'creativa',businessKey:previous?'concepto_portada:'+previous.id:'concepto_portada',requestedById:actorId}).returning();
+  if(input)await saveCreativeMeetingForm(tx,request!.id,p,actorId,input);
   await registrarEvento(tx,{actorId,accion:'DIRECCION_CREATIVA_SOLICITADA',entityType:'solicitud',entityId:request!.id,proyectoId:p.id});
   await tx.insert(notificaciones).values({proyectoId:p.id,rolDestino:'lider_creativo',mensaje:'Nueva solicitud de reunión creativa para #'+p.codigo+'.'});return request!.id;
  });
@@ -135,7 +138,8 @@ export async function decideCreativeRequest(id:string,actorId:string,decision:'a
    const [service]=await tx.select().from(servicios).where(eq(servicios.id,p.servicioId));const gate=evaluarGateMomentoReunionCreativa({...p,servicioCodigo:service?.codigo});if(!gate.desbloqueado)return fail(409,gate.motivo??'El proyecto aún no cumple el gate de título para activar la reunión creativa.');
    workItemId??=await crearWorkItemSiNoExiste(tx,{proyectoId:p.id,tipo:'direccion_creativa',businessKey:'concepto_portada:'+r.id});
    const [wi]=await tx.select().from(workItems).where(eq(workItems.id,workItemId));if(!wi||wi.proyectoId!==p.id||wi.tipo!=='direccion_creativa'||['completado','cancelado'].includes(wi.estado))return fail(409,'El trabajo de origen ya no admite activación.');
-   await tx.insert(direccionesCreativas).values({id:r.id,proyectoId:p.id,workItemId,tipo:'concepto_portada',fechaSolicitud:diaCaracas(r.requestedAt)}).onConflictDoNothing();
+   const meeting=await readCreativeMeetingForm(r.id,tx);
+   await tx.insert(direccionesCreativas).values({id:r.id,proyectoId:p.id,workItemId,tipo:'concepto_portada',fechaSolicitud:diaCaracas(r.requestedAt),fechaReunion:meeting?diaCaracas(new Date(meeting.meetingAt)):null}).onConflictDoNothing();
    await asignarConHistorial(tx,{proyectoId:p.id,workItemId,tipo:'lider_creativo',usuarioId:assignedLeaderId,asignadoPorId:actorId});
    await transicionarWorkItemPorId(tx,workItemId,'en_progreso');await tx.update(workItems).set({fechaInicioReal:diaCaracas(now)}).where(eq(workItems.id,workItemId));
    await registrarEvento(tx,{actorId,accion:'LIDER_CREATIVO_ASIGNADO',entityType:'work_item',entityId:workItemId,proyectoId:p.id,detalles:{liderCreativoId:assignedLeaderId}});

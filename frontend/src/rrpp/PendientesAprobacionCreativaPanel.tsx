@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { aprobarConceptoRrpp, fetchPropuestasPendientesRrpp } from '../proyectos/direccionCreativaApi';
+import { aprobarConceptoRrpp, fetchPropuestasPendientesRrpp,creativeProposalFileId } from '../proyectos/direccionCreativaApi';
 
 function diasDesde(fechaIso: string): number {
   const ms = Date.now() - new Date(fechaIso).getTime();
@@ -13,7 +13,7 @@ function diasDesde(fechaIso: string): number {
 // confirmado Líder Creativo -> conceptos -> RRPP -> Autor, nunca
 // directo al Autor (GATE-05, reusado en el backend).
 export function PendientesAprobacionCreativaPanel() {
-  const query = useQuery({ queryKey: ['direccion-creativa', 'pendientes-rrpp'], queryFn: fetchPropuestasPendientesRrpp });
+  const query = useQuery({ queryKey: ['direccion-creativa', 'pendientes-rrpp'], queryFn: fetchPropuestasPendientesRrpp,refetchInterval:15000 });
   const propuestas = query.data?.propuestas ?? [];
   const [enRevision, setEnRevision] = useState<string | null>(null);
   const [observaciones, setObservaciones] = useState('');
@@ -21,7 +21,7 @@ export function PendientesAprobacionCreativaPanel() {
 
   const mutacion = useMutation({
     mutationFn: ({ propuestaId, aprobar }: { propuestaId: string; aprobar: boolean }) =>
-      aprobarConceptoRrpp(propuestaId, { aprobar, observaciones: observaciones || null }),
+      aprobarConceptoRrpp(propuestaId, { aprobar, observaciones: observaciones || null,fileId:creativeProposalFileId(propuestas.find(p=>p.propuestaId===propuestaId)?.enlace) }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['direccion-creativa', 'pendientes-rrpp'] });
       setEnRevision(null);

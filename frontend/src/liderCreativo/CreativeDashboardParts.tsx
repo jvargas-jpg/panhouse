@@ -25,6 +25,18 @@ export function CreativeAttentionRow({task}:{task:CreativeTask}){
 export function CreativeAttentionList({tasks}:{tasks:CreativeTask[]}){
   return tasks.length?<div className="cl-attention-list">{tasks.map(t=><CreativeAttentionRow key={t.id} task={t}/>)}</div>:<CreativeEmpty><strong>No tienes tareas creativas pendientes.</strong><p>Cuando un proyecto requiera tu intervención, aparecerá aquí.</p></CreativeEmpty>;
 }
+export function CreativePendingRequests({data}:{data:CreativeDashboard}){
+  if(!data.pendingRequests)return null;
+  return <section className="fv-card cl-pending-requests" aria-labelledby="cl-pending-title">
+    <div className="fv-card-head"><h2 id="cl-pending-title">Solicitudes por revisar <span className="cl-request-count">{data.pendingRequests}</span></h2><Link to="/?vista=solicitudes">Ver todas las solicitudes →</Link></div>
+    <p className="cl-panel-caption">Revisa el formulario de la reunión y acepta la solicitud para iniciar el trabajo creativo.</p>
+    <div className="cl-pending-list">{data.requests.slice(0,3).map(request=><Link key={request.id} className="cl-pending-row" to={'/?vista=solicitudes&selectedRequest='+request.id}>
+      <span className="cl-row-main"><strong>{request.project.title}</strong><small>{request.project.authors} · {request.project.service}</small><span className="cl-task-label">{request.label}</span></span>
+      {request.requestedAt&&<time dateTime={request.requestedAt}>{creativeDate(request.requestedAt,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</time>}
+      <span className="cl-cta">Revisar solicitud →</span>
+    </Link>)}</div>
+  </section>;
+}
 export function CreativeDeadlines({tasks}:{tasks:CreativeTask[]}){
   return tasks.length?<ol className="cl-deadlines">{tasks.map(t=><li key={t.id}><Link to={t.href}><time dateTime={t.dueAt!}><strong>{creativeDate(t.dueAt,{day:'numeric'})}</strong><small>{creativeDate(t.dueAt,{month:'short'})}</small></time><span><strong>{t.project.title}</strong><small>{t.label}</small></span>{t.dueToday&&<em>Hoy</em>}</Link></li>)}</ol>:<CreativeEmpty>No tienes vencimientos próximos.</CreativeEmpty>;
 }

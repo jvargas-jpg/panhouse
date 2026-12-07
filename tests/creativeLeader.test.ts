@@ -151,12 +151,12 @@ describe('Workflow creativo real · brief, conceptos y feedback',()=>{
     await api('PATCH','/direccion-creativa/propuestas/'+ids[0]+'/autor',specialist,{feedback:'Usar otra imagen'});
     expect((await getCreativeDashboard(leader)).tasks[0]).toMatchObject({cta:'Ajustar concepto',context:'Usar otra imagen'});
     await api('PATCH','/direccion-creativa/'+f.dc.id+'/conceptos/'+ids[0],leader,{descripcion:'Imagen ajustada',enlace:'https://example.test/autor-ajuste'});
-    const [adjusted]=await db.select().from(fichaDisenoPropuestas).where(eq(fichaDisenoPropuestas.id,ids[0]!));expect(adjusted?.fechaAprobadaRrpp).toBeTruthy();expect(adjusted?.fechaEnviadaAutor).toBeNull();expect((await getCreativeDashboard(leader)).totalActions).toBe(0);
+    const [adjusted]=await db.select().from(fichaDisenoPropuestas).where(eq(fichaDisenoPropuestas.id,ids[0]!));expect(adjusted?.fechaAprobadaRrpp).toBeNull();expect(adjusted?.estado).toBe('Pendiente RRPP');expect(adjusted?.fechaEnviadaAutor).toBeNull();expect((await getCreativeDashboard(leader)).totalActions).toBe(0);
   });
   it('enforce ownership y campos de dominio; Líder no aprueba RRPP, no gestiona autor ni ejecuta Diseño',async()=>{
     const f=await fixture(approvedBrief),[c]=await concepts(f);
     await db.update(proyectos).set({disenadorId:designer}).where(eq(proyectos.id,f.p.id));
-    for(const method of ['PATCH','DELETE'] as const)expect((await api(method,'/fichas-trazabilidad/'+f.p.id+'/diseno/propuestas/'+c!.id,designer,{estado:'Aprobada',fechaAprobadaRrpp:'2026-10-19'})).statusCode).toBe(404);
+    for(const method of ['PATCH','DELETE'] as const)expect((await api(method,'/fichas-trazabilidad/'+f.p.id+'/diseno/propuestas/'+c!.id,designer,{estado:'Aprobada',fechaAprobadaRrpp:'2026-10-19'})).statusCode).toBe(403);
     for(const [url,payload] of [['/direccion-creativa/propuestas/'+c!.id+'/rrpp',{aprobar:true}],['/direccion-creativa/propuestas/'+c!.id+'/autor',{fechaAprobadaAutor:'2026-10-19'}],['/diseno/proyecto/'+f.p.id,{tipo:'cubierta_extendida'}]] as const){expect((await api(url.includes('/diseno/')?'POST':'PATCH',url,leader,payload)).statusCode).toBe(403);}
     expect((await api('POST','/direccion-creativa/'+f.dc.id+'/conceptos/entregar',other,{conceptos:[1,2].map(i=>({descripcion:'Idea '+i,enlace:'https://example.test/idea'+i}))})).statusCode).toBe(403);
     expect((await api('POST','/direccion-creativa/'+f.dc.id+'/conceptos/entregar',leader,{projectId:randomUUID(),conceptos:[]})).statusCode).toBe(400);
@@ -391,7 +391,7 @@ describe('Proyectos creativos · portafolio por proyecto',()=>{
  it('una sentencia para lista/counts con 1 o 16 proyectos; detalle carga únicamente el seleccionado',async()=>{
   const {listCreativeProjects,getCreativeProjectDetail}=await import('../server/helpers/creativePortfolio.js');const f=await fixture({reunionRealizada:true});
   for(const total of [1,16]){if(total===16)for(let i=0;i<15;i++)await fixture({reunionRealizada:true});const spy=vi.spyOn(pool,'query');try{expect((await listCreativeProjects(leader)).total).toBe(total);expect(spy).toHaveBeenCalledTimes(1);}finally{spy.mockRestore();}}
-  const spy=vi.spyOn(pool,'query');try{const data=await getCreativeProjectDetail(f.p.id,leader);expect(data.summary.projectId).toBe(f.p.id);expect(spy).toHaveBeenCalledTimes(2);expect(data.concepts).toEqual([]);}finally{spy.mockRestore();}
+  const spy=vi.spyOn(pool,'query');try{const data=await getCreativeProjectDetail(f.p.id,leader);expect(data.summary.projectId).toBe(f.p.id);expect(spy).toHaveBeenCalledTimes(3);expect(data.concepts).toEqual([]);}finally{spy.mockRestore();}
  });
 });
 

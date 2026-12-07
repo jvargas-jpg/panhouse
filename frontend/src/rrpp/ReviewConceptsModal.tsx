@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Modal } from '../autores/Modal';
-import { aprobarConceptoRrpp } from '../proyectos/direccionCreativaApi';
+import { aprobarConceptoRrpp,creativeProposalFileId } from '../proyectos/direccionCreativaApi';
 import type { ConceptosRrpp } from './rrppDashboardApi';
 
 export function ReviewConceptsModal({
@@ -20,6 +20,7 @@ export function ReviewConceptsModal({
     mutationFn: ({ id, aprobar }: { id: string; aprobar: boolean }) =>
       aprobarConceptoRrpp(id, {
         aprobar,
+        fileId:creativeProposalFileId(grupo.propuestas.find(p=>p.id===id)?.enlace),
         observaciones: aprobar ? null : observaciones.trim() || null,
       }),
     onSuccess: async (_, variables) => {
@@ -41,7 +42,7 @@ export function ReviewConceptsModal({
   return (
     <Modal
       titulo="Revisar conceptos de portada"
-      subtitulo={`${grupo.proyecto.nombre} — #${grupo.proyecto.codigo}`}
+      subtitulo={`${grupo.proyecto.titulo?grupo.proyecto.titulo+' · ':''}${grupo.proyecto.nombre} — #${grupo.proyecto.codigo}`}
       ancho="proyecto"
       onClose={() => {
         if (!decision.isPending) onClose();

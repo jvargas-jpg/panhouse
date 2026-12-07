@@ -15,12 +15,13 @@ export function creativeSourceSql(userId:string,processId?:string,projectId?:str
  pa.usuario_id as assigned_to, p.estado as project_state, p.id as project_id, p.codigo as code,
  coalesce(nullif(trim(p.titulo_definitivo),''),'Proyecto #'||p.codigo) as title,
  coalesce((select string_agg(a.nombre,' · ' order by a.nombre) from proyectos_autores x join autores a on a.id=x.autor_id where x.proyecto_id=p.id),author.nombre) as authors,
- p.titulo_definitivo as definitive_title,p.subtitulo_definitivo as subtitle,${specialistForProject} as specialist_id,
+ p.titulo_definitivo as definitive_title,p.subtitulo_definitivo as subtitle,p.subtitulo_estado as subtitle_state,${specialistForProject} as specialist_id,
  s.id as service_id,s.codigo as service_code,s.nombre as service_name,f.ingreso_servicio_subtipo_crudo as subtype,p.propuesta_portada_url as cover,
  (select u.nombre from usuarios u where u.id=${specialistForProject}) as specialist,
  coalesce(c.total,0) as concept_count,coalesce(c.draft,false) as draft,coalesce(c.undecided,false) as undecided,
  coalesce(c.needs_rrpp,false) as needs_rrpp,coalesce(c.sent_author,false) as sent_author,c.approved_id,c.adjustment_id,c.feedback,c.feedback_source,
- v.numero as version_number,v.feedback_en,v.cerrado_en
+ v.numero as version_number,v.feedback_en,v.cerrado_en,
+ (select workflow.data from creative_workflows workflow where workflow.request_id=dc.id) as guided_workflow
  from direcciones_creativas dc join work_items wi on wi.id=dc.work_item_id and wi.proyecto_id=dc.proyecto_id
  join proyectos p on p.id=dc.proyecto_id join autores author on author.id=p.autor_id join servicios s on s.id=p.servicio_id
  left join fichas_trazabilidad f on f.proyecto_id=p.id
@@ -47,14 +48,15 @@ export function creativeSourceSql(userId:string,processId?:string,projectId?:str
  ), phased as (
  select *, case
  when fecha_cierre is not null or work_state='completado' then 'COMPLETED'
- when gate_bloqueante is not null or nullif(trim(definitive_title),'') is null or nullif(trim(subtitle),'') is null then 'BLOCKED'
+ when gate_bloqueante is not null or nullif(trim(definitive_title),'') is null or (nullif(trim(subtitle),'') is null and coalesce(subtitle_state,'') not in ('pending','none')) then 'BLOCKED'
  when tipo='revision_cubierta' then case when version_number is not null and feedback_en is null and cerrado_en is null and resultado_final is null then 'COVER_REVIEW' else 'WAIT_DESIGN' end
+ when guided_workflow is not null and guided_workflow->>'completedAt' is null then 'WAIT_SPECIALIST'
  when nullif(brief_feedback,'') is not null and fecha_brief_aprobado_autor is null then 'BRIEF_ADJUSTMENT'
  when nullif(brief_enlace,'') is null or fecha_brief_enviado_especialista is null then 'BRIEF'
  when fecha_brief_aprobado_autor is null then case when fecha_brief_enviado_autor is not null then 'WAIT_AUTHOR' else 'WAIT_SPECIALIST' end
  when approved_id is not null then case when nullif(recurso_imagen_url,'') is null or nullif(recurso_concepto_pdf_url,'') is null then 'RESOURCES' else 'COMPLETED' end
  when adjustment_id is not null then 'CONCEPT_ADJUSTMENT'
- when concept_count=0 or draft or (concept_count<2 and not undecided) then 'CONCEPTS'
+ when concept_count=0 or draft or (guided_workflow is null and concept_count<2 and not undecided) then 'CONCEPTS'
  when needs_rrpp then 'WAIT_RRPP' when sent_author then 'WAIT_AUTHOR' else 'WAIT_SPECIALIST' end as phase,
  case when tipo='revision_cubierta' then 'COVER_REVIEW'
  when fecha_brief_aprobado_autor is null then 'BRIEF'
@@ -87,7 +89,7 @@ export function mapCreativeWorkRow(r:Row,now:Date):CreativeWorkItem {
  r.phase==='WAIT_RRPP'?'Esperando revisión de RRPP.':r.phase==='WAIT_AUTHOR'?'El Especialista gestiona la respuesta del autor.':
  r.phase==='WAIT_SPECIALIST'?'Entrega disponible para la gestión del Especialista.':r.phase==='WAIT_DESIGN'?'La siguiente entrega depende de Diseño.':
  r.phase==='COMPLETED'?'Intervención creativa finalizada.':r.phase==='BLOCKED'?(r.gate_bloqueante?`Gate pendiente: ${r.gate_bloqueante}`:'El Especialista debe confirmar título y subtítulo definitivos.'):
- r.phase==='CONCEPTS'?'Brief aprobado. Prepara de 2 a 3 conceptos para revisión de RRPP.':r.reunion_realizada?'Contexto de la reunión disponible.':'Revisa el contexto y registra la reunión creativa.';
+ r.phase==='CONCEPTS'?'Brief aprobado. Prepara las propuestas de portada para revisión de RRPP.':r.reunion_realizada?'Contexto de la reunión disponible.':'Revisa el contexto y registra la reunión creativa.';
  return {id:r.work_item_id,workItemId:r.work_item_id,creativeProcessId:r.id,conceptId:r.phase==='CONCEPT_ADJUSTMENT'?r.adjustment_id??undefined:r.phase==='RESOURCES'?r.approved_id??undefined:undefined,
  projectId:r.project_id,project:{id:r.project_id,code:r.code,title:r.title,authors:r.authors,service:nombreServicioProyecto(r.service_code,r.service_name,r.subtype),specialist:r.specialist,
  coverUrl:r.cover&&/^https:\/\/[^\s]+\.(png|jpe?g|webp)(\?.*)?$/i.test(r.cover)?r.cover:null},

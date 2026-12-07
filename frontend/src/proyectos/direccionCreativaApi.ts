@@ -1,12 +1,13 @@
 import { apiFetch } from '../lib/api';
+import type {CreativeMeetingInput} from '../../../shared/creativeMeeting';
 import type { DireccionCreativa, PropuestaCreativa, PropuestaPendienteRrpp, TrabajoLiderCreativo } from '../types/api';
 
 export function fetchDireccionesCreativasDeProyecto(proyectoId: string) {
   return apiFetch<{ direcciones: DireccionCreativa[];solicitud?:{id:string;estado:string;motivo:string|null}|null }>(`/proyectos/${proyectoId}/direccion-creativa`);
 }
 
-export function solicitarDireccionCreativa(proyectoId: string) {
-  return apiFetch<{ id: string }>(`/proyectos/${proyectoId}/direccion-creativa`, { method: 'POST' });
+export function solicitarDireccionCreativa(proyectoId: string,form:CreativeMeetingInput) {
+  return apiFetch<{ id: string }>(`/proyectos/${proyectoId}/direccion-creativa`, { method: 'POST',body:JSON.stringify(form) });
 }
 
 export function asignarLiderCreativo(direccionCreativaId: string, liderCreativoId: string) {
@@ -51,7 +52,8 @@ export function agregarConceptoPortada(direccionCreativaId: string, datos: { des
   });
 }
 
-export function aprobarConceptoRrpp(propuestaId: string, datos: { aprobar: boolean; observaciones?: string | null }) {
+export const creativeProposalFileId=(url:string|null|undefined)=>url?.startsWith('/api/creative-workflow/')?url.match(/\/files\/([\w-]+)$/)?.[1]:undefined;
+export function aprobarConceptoRrpp(propuestaId: string, datos: { aprobar: boolean; observaciones?: string | null;fileId?:string }) {
   return apiFetch<{ ok: true }>(`/direccion-creativa/propuestas/${propuestaId}/rrpp`, {
     method: 'PATCH',
     body: JSON.stringify(datos),

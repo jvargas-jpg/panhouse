@@ -19,6 +19,10 @@ function render(data:PortfolioPage|undefined,url='/?vista=proyectos-creativos',s
 }
 function renderDetail(data:CreativeProjectDetail){return renderToStaticMarkup(<StaticRouter location="/?vista=proyectos-creativos"><CreativeQuickViewContent data={data} returnTo="/?vista=proyectos-creativos&selectedProject=project-qa" onConcept={()=>{}}/></StaticRouter>);}
 describe('Proyectos creativos · master-detail y presentación',()=>{
+ it('un proyecto con formulario abre la guía como página completa y retira la tabla y el panel lateral',()=>{
+  const meetingForm={requestId:'request-qa',projectId:summary.projectId,authorName:'Autora QA',bookTitle:'El amanecer',meetingAt:'2026-12-08T13:00:00Z',hasBrandManual:false,socialNetworks:{},synopsis:'Sinopsis del libro de prueba.',subtitleMode:'none' as const,files:[]};
+  const html=render(page([summary]),'/?vista=proyectos-creativos&selectedProject=project-qa',{...detail,meetingForm});expect(html).toContain('class="cl-creative-project"');expect(html).not.toContain('class="cp-table"');expect(html).not.toContain('class="cp-detail"');expect(html).not.toContain('cp-detail-drawer');
+ });
  it('renderiza seis columnas, filtros y fila seleccionable por teclado, sin crear proyectos',()=>{
   const html=render(page([summary]),'/?vista=proyectos-creativos&selectedProject=project-qa',detail);expect(html).toContain('Última actividad');expect(html).toContain('Siguiente paso');expect(html).toContain('Especialista coordinador');expect(html).toContain('tabindex="0" aria-selected="true"');expect(html).toContain('Ver detalle de Proyecto creativo de prueba');expect(html).not.toMatch(/Nuevo proyecto|Nueva solicitud|Nuevo proyecto creativo/);
  });

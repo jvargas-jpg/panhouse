@@ -31,6 +31,7 @@ import {
   crearUsuario,
 } from './helpers/fixtures.js';
 import { crearAppDePrueba } from './helpers/testApp.js';
+import {createSession} from '../server/helpers/session.js';
 
 describe('Explorador RRPP: consulta canónica, paginación y etapas honestas', () => {
   let app: ReturnType<typeof crearAppDePrueba>;
@@ -599,7 +600,7 @@ describe('Explorador RRPP: consulta canónica, paginación y etapas honestas', (
   it.each(ROLES.filter((r) => r !== 'rrpp'))(
     'rol %s no accede a lista/resumen/historial RRPP',
     async (rol) => {
-      const otraCookie = await registrarYLoguear(app, rol);
+      const otraCookie = ['disenador','corrector'].includes(rol)?'panhouse_sid='+await createSession((await crearUsuario(rol)).id):await registrarYLoguear(app, rol);
       for (const ruta of [
         '',
         `/${randomUUID()}/resumen`,

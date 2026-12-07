@@ -8,6 +8,8 @@ import { registrarYLoguear } from './helpers/auth.js';
 import { limpiarBaseDeDatos } from './helpers/db.js';
 import { crearProyectoDePrueba, crearServicio, crearUsuario } from './helpers/fixtures.js';
 import { crearAppDePrueba } from './helpers/testApp.js';
+import {createSession} from '../server/helpers/session.js';
+import {createCreativeMeetingRequest} from '../server/helpers/creativeRequests.js';
 
 function obtenerCookie(respuestaLogin: request.Response): string {
   const cookie = respuestaLogin.headers['set-cookie'];
@@ -31,9 +33,12 @@ async function crearProyectoConServicio(codigoServicio: string, especialistaId: 
   return proyecto;
 }
 
+const creativeFormForTest={meetingAt:'2026-12-12T15:30:00-04:00',hasBrandManual:false,socialNetworks:{},synopsis:'Sinopsis editorial para la solicitud de prueba.',subtitleMode:'pending',references:[]};
 async function solicitarDireccionCreativaDePrueba(app: ReturnType<typeof crearAppDePrueba>, cookieEspecialista: string, proyectoId: string) {
-  const respuesta = await request(app.server).post(`/api/proyectos/${proyectoId}/direccion-creativa`).set('Cookie', cookieEspecialista);
-  return respuesta.body.id as string;
+  // Historical requests without a form retain their original domain commands.
+  // The production form and signed-file cycle are covered by creativeWorkflow.
+  const me=await request(app.server).get('/api/auth/me').set('Cookie',cookieEspecialista);
+  return createCreativeMeetingRequest(proyectoId,me.body.user.id);
 }
 
 describe('Fase 5C — Dirección Creativa', () => {
@@ -49,7 +54,7 @@ describe('Fase 5C — Dirección Creativa', () => {
       const me = await request(app.server).get('/api/auth/me').set('Cookie', cookie);
       const proyecto = await crearProyectoConServicio('SE', me.body.user.id);
 
-      const respuesta = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie);
+      const respuesta = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie).send(creativeFormForTest);
       expect(respuesta.status).toBe(400);
       await app.close();
     });
@@ -62,7 +67,7 @@ describe('Fase 5C — Dirección Creativa', () => {
       const proyecto = await crearProyectoConServicio('CR', me.body.user.id);
       await fijarTitulo(proyecto.id);
 
-      const respuesta = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie);
+      const respuesta = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie).send(creativeFormForTest);
       expect(respuesta.status).toBe(400);
       await app.close();
     });
@@ -76,7 +81,7 @@ describe('Fase 5C — Dirección Creativa', () => {
       await fijarTitulo(proyecto.id);
       await db.update(proyectos).set({ fechaFeedbackTripa: '2026-02-01' }).where(eq(proyectos.id, proyecto.id));
 
-      const respuesta = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie);
+      const respuesta = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie).send(creativeFormForTest);
       expect(respuesta.status).toBe(201);
       await app.close();
     });
@@ -89,7 +94,7 @@ describe('Fase 5C — Dirección Creativa', () => {
       const proyecto = await crearProyectoConServicio('SE', me.body.user.id);
       await fijarTitulo(proyecto.id);
 
-      const respuesta = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie);
+      const respuesta = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie).send(creativeFormForTest);
       expect(respuesta.status).toBe(201);
       await app.close();
     });
@@ -104,7 +109,7 @@ describe('Fase 5C — Dirección Creativa', () => {
       const proyecto = await crearProyectoConServicio('SE', me.body.user.id);
       await fijarTitulo(proyecto.id);
 
-      await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie);
+      await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie).send(creativeFormForTest);
 
       const [solicitud] = await db.select().from(solicitudesArea).where(eq(solicitudesArea.proyectoId,proyecto.id));
       expect(solicitud?.estado).toBe('pendiente');expect(solicitud?.workItemId).toBeNull();
@@ -123,8 +128,8 @@ describe('Fase 5C — Dirección Creativa', () => {
       const proyecto = await crearProyectoConServicio('SE', me.body.user.id);
       await fijarTitulo(proyecto.id);
 
-      const r1 = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie);
-      const r2 = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie);
+      const r1 = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie).send(creativeFormForTest);
+      const r2 = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie).send(creativeFormForTest);
       expect(r1.body.id).toBe(r2.body.id);
 
       const filas = await db.select().from(solicitudesArea).where(eq(solicitudesArea.proyectoId, proyecto.id));
@@ -139,7 +144,7 @@ describe('Fase 5C — Dirección Creativa', () => {
       await fijarTitulo(proyecto.id);
       const cookie = await registrarYLoguear(app, 'especialista');
 
-      const respuesta = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie);
+      const respuesta = await request(app.server).post(`/api/proyectos/${proyecto.id}/direccion-creativa`).set('Cookie', cookie).send(creativeFormForTest);
       expect(respuesta.status).toBe(403);
       await app.close();
     });
@@ -213,7 +218,7 @@ describe('Fase 5C — Dirección Creativa', () => {
       await app.ready();
       const { direccionId } = await prepararSolicitud(app);
       const disenador = await crearUsuario('disenador');
-      const cookieDisenador = await registrarYLoguear(app, 'disenador');
+      const cookieDisenador = 'panhouse_sid='+await createSession(disenador.id);
 
       const respuesta = await request(app.server)
         .patch(`/api/direccion-creativa/${direccionId}/asignar`)

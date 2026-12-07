@@ -1,0 +1,6 @@
+export type CreativeParticipant='autor'|'especialista'|'lider_creativo';
+export interface CreativeScheduleChange {id:string;proposedAt:string;meetingAt:string;reason:string;requestedBy:CreativeParticipant;status:'pending'|'approved'|'rejected';approvals:Partial<Record<CreativeParticipant,{userId:string;at:string;approved:boolean}>>}
+export interface CreativeBriefVersion {id:string;number:number;fileId:string;sentAt:string;status:'pending'|'changes_requested'|'approved';feedback?:string;decidedAt?:string;signedFileId?:string;driveUrl?:string}
+export interface CreativeWorkflowData {meetingAt:string;meetUrl?:string;completedAt?:string;recordingUrl?:string;recordingOmitted?:boolean;changes:CreativeScheduleChange[];briefs:CreativeBriefVersion[]}
+export interface CreativeWorkflowFile {id:string;name:string;kind:'brief'|'signed_brief'|'cover';url:string;createdAt:string;proposalId:string|null;driveUrl:string|null}
+export interface CreativeWorkflowView {id:string;projectId:string;title:string;accepted:boolean;role:CreativeParticipant|'rrpp'|'jefe_area';closed:boolean;data:CreativeWorkflowData;files:CreativeWorkflowFile[];proposals:{id:string;description:string;status:string|null;rrppApproved:boolean;authorApproved:boolean;feedback:string|null;fileId:string}[]}

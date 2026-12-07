@@ -21,7 +21,8 @@ import { AuthorWorkflowPanel } from '../portalAutor/AuthorWorkflowPanel';
 import './projectGuide.css';
 import './operationExperience.css';
 import { operationalDate } from './OperationHomePage';
-import { registrarBriefAutor, registrarConceptoAutor, solicitarDireccionCreativa } from './direccionCreativaApi';
+import { registrarBriefAutor, registrarConceptoAutor } from './direccionCreativaApi';
+import {CreativeMeetingRequestForm} from './CreativeMeetingRequestForm';
 import {CorrectionContractPanel} from './CorrectionContractPanel';
 import { CorrectionGuideStep } from './SeccionCorreccionOperativa';
 import { fetchDecision, responderInfoDecision } from '../jefatura/decisionesApi';
@@ -328,7 +329,6 @@ function PathDetail({ id, data, path, onSelect,onContinue }: { id: string; data:
  const guide = data.guide!;
  const refresh = () => { invalidarOperacion(cache,id); void cache.invalidateQueries({ queryKey: ['proyecto',id] }); void cache.invalidateQueries({ queryKey: ['solicitudes'] }); };
  const request = useMutation({ mutationFn: () => apiFetch('/proyectos/'+id+'/solicitar-editor',{method:'POST'}), onSuccess: refresh });
- const creativeRequest=useMutation({mutationFn:()=>solicitarDireccionCreativa(id),onSuccess:refresh});
  const next = useMutation({ mutationFn: () => apiFetch<{nextProcess:string|null}>('/proyectos/'+id+'/workflow/continue',{method:'POST',body:JSON.stringify({path:path.id})}), onSuccess: result=>{refresh();onSelect(result.nextProcess??undefined);} });
  const selectedStep = path.steps.find(s=>s.id===past) ?? path.steps.find(s=>!s.completed) ?? path.steps.at(-1)!;
  const editorExtraccionPendiente = path.id==='preparacion_inicial' && path.steps.some(s=>s.requirements.some(r=>r.id==='extraction-editor'&&!r.satisfied));
@@ -352,21 +352,22 @@ function PathDetail({ id, data, path, onSelect,onContinue }: { id: string; data:
   {path.delivery&&<div className="pg-evidence"><strong>Entrega recibida</strong><p>{path.delivery.label} · {operationalDate(path.delivery.receivedAt)}</p><a href={path.delivery.url} target="_blank" rel="noopener noreferrer">Abrir documento ↗</a></div>}
   {path.requirements.length>0 && <><h3>Para continuar necesitas</h3><Requirements items={past ? selectedStep.requirements : path.requirements}/></>}
   {path.editWarning && <p className="pg-warning" role="status">{path.editWarning}</p>}
-  {path.waitingFor && <div className="pg-wait"><strong>{guide.mode==='supervise' ? 'La respuesta depende de '+path.waitingFor+'.' : 'No necesitas hacer nada aquí por ahora.'}</strong><p>Esperando desde: {operationalDate(path.waitingSince)}{path.dueAt?' · Plazo: '+operationalDate(path.dueAt):' · Sin plazo confirmado'}</p><p>{guide.availableProcesses?.filter(p=>p!==path.id).length??0} procesos disponibles mientras esperas.</p><button className="pg-secondary" onClick={()=>onSelect()}>{guide.mode==='supervise'?'Consultar otros procesos':'Trabajar en otro proceso'}</button></div>}
+  {path.waitingFor&&path.id!=='direccion_creativa' && <div className="pg-wait"><strong>{guide.mode==='supervise' ? 'La respuesta depende de '+path.waitingFor+'.' : 'No necesitas hacer nada aquí por ahora.'}</strong><p>Esperando desde: {operationalDate(path.waitingSince)}{path.dueAt?' · Plazo: '+operationalDate(path.dueAt):' · Sin plazo confirmado'}</p><p>{guide.availableProcesses?.filter(p=>p!==path.id).length??0} procesos disponibles mientras esperas.</p><button className="pg-secondary" onClick={()=>onSelect()}>{guide.mode==='supervise'?'Consultar otros procesos':'Trabajar en otro proceso'}</button></div>}
   {path.id==='preparacion_inicial' && guide.editable && selectedStep.id==='reuniones_extraccion' && <WizardCronograma id={id} data={data} onContinue={()=>setPast(path.steps.some(s=>s.id==='editor_extraccion')?'editor_extraccion':null)}/>}
   {path.id==='preparacion_inicial' && !path.historicalReadOnly && guide.editable && selectedStep.id!=='reuniones_extraccion' && (selectedStep.id==='editor_extraccion'
    ? <WizardSolicitarEditor id={id} data={data} onBack={()=>setPast('reuniones_extraccion')} onContinue={()=>setPast(null)}/>
    : <PreparationStep key={selectedStep.id} id={id} data={data} step={selectedStep}/>)}
   {path.id!=='preparacion_inicial' && path.action?.kind==='request_editor' && !path.waitingFor && <button className="pg-primary" disabled={request.isPending} onClick={()=>request.mutate()}>{path.action.label}</button>}
-  {path.action?.kind==='creative_request' && path.canOperate && <button className="pg-primary" disabled={creativeRequest.isPending} onClick={()=>creativeRequest.mutate()}>{path.action.label}</button>}
+  {path.action?.kind==='creative_request' && path.canOperate && <CreativeMeetingRequestForm projectId={id} onSaved={refresh}/>}
+  {path.id==='direccion_creativa'&&path.requestedAt&&<CreativeWorkflowPanel projectId={id} fallback={<CommandCenterProceso id={id} tipo={path.id} especialista={guide.editable&&!path.historicalReadOnly} rrpp={false} data={data} proceso={currentProcess}/>}/>}
   {path.id==='correccion'&&path.correctionExternal&&<CorrectionContractPanel projectId={id} editable={guide.editable}/>}
   {!path.correctionExternal&&path.action?.kind.startsWith('correction_')&&path.canOperate&&<CorrectionGuideStep key={path.action.kind+path.action.targetId} id={id} action={path.action}/>}
   {path.action?.kind==='decision_response'&&path.canOperate&&<DecisionResponse id={path.action.targetId!} onSaved={refresh}/>}
   {guide.mode==='supervise'&&guide.supervisionActions?.filter(a=>a.processId===path.id&&a.kind==='decision').map(a=><p key={a.id} className="pg-warning"><Link to={a.href}>{a.label} · Revisar decisión →</Link></p>)}
-  {(path.id==='direccion_creativa'||path.id==='edicion'&&!path.waitingFor&&path.action?.kind==='native') && <EditorialTitles key={data.datosEditoriales.titulo+'|'+data.datosEditoriales.subtitulo} id={id} data={data}/>}
+  {(path.id==='direccion_creativa'&&!data.datosEditoriales.titulo||path.id==='edicion'&&!path.waitingFor&&path.action?.kind==='native') && <EditorialTitles key={data.datosEditoriales.titulo+'|'+data.datosEditoriales.subtitulo} id={id} data={data}/>}
   {['calidad','validacion_cubierta'].includes(path.id) && (path.canOperate&&path.action?.kind==='validation'||guide.mode==='supervise'&&path.waitingFor==='Jefatura') && <ValidationManagement projectId={id} context={path.id==='calidad'?'CALIDAD':'SOPORTE_EDITORIAL'}/>}
-  {path.canOperate&&path.action&&['chapter_author','brief_author','concept_author'].includes(path.action.kind)&&<AuthorHandoff key={path.action.kind+path.action.targetId+path.action.chapter} id={id} path={path} onSaved={refresh}/>}
-  {path.canOperate && path.action?.kind==='native' && path.id!=='preparacion_inicial' && <div className="pg-native"><CommandCenterProceso id={id} tipo={path.id} especialista={guide.editable && !path.historicalReadOnly} rrpp={false} data={data} proceso={currentProcess}/></div>}
+  {path.id!=='direccion_creativa'&&path.canOperate&&path.action&&['chapter_author','brief_author','concept_author'].includes(path.action.kind)&&<AuthorHandoff key={path.action.kind+path.action.targetId+path.action.chapter} id={id} path={path} onSaved={refresh}/>}
+  {path.canOperate && path.action?.kind==='native' && !['preparacion_inicial','direccion_creativa'].includes(path.id) && <div className="pg-native"><CommandCenterProceso id={id} tipo={path.id} especialista={guide.editable && !path.historicalReadOnly} rrpp={false} data={data} proceso={currentProcess}/></div>}
   {path.state==='Completado'&&path.id!=='preparacion_inicial'&&<details className="pg-native"><summary>Consultar registro de este proceso</summary><CommandCenterProceso id={id} tipo={path.id} especialista={false} rrpp={false} data={data} proceso={currentProcess}/></details>}
   {guide.editable && ['edicion','direccion_creativa','diseno','calidad'].includes(path.id) && <details className="pg-native"><summary>Documentos y aprobaciones del Autor</summary><AuthorWorkflowPanel projectId={id}/></details>}
   {guide.editable && ['direccion_creativa','diseno'].includes(path.id) && <ProjectBookCover id={id}/>}
@@ -374,7 +375,7 @@ function PathDetail({ id, data, path, onSelect,onContinue }: { id: string; data:
   {path.steps.length>1 && <nav className="pg-step-history" aria-label="Pasos anteriores">{path.steps.map(s=><button key={s.id} disabled={!s.completed && s.id!==selectedStep.id} onClick={()=>setPast(s.id)}>{s.completed?'✓':'○'} {s.label}</button>)}{past && <button onClick={()=>setPast(null)}>Volver al paso actual</button>}</nav>}
   <div className="cc-parallel-actions">{guide.editable && !editorExtraccionPendiente && (path.state==='Completado'||path.waitingFor||['correccion','direccion_creativa'].includes(path.id)) && <button className="pg-secondary" disabled={!path.canContinue || next.isPending} onClick={()=>next.mutate()}>Continuar</button>}
   {['correccion','direccion_creativa'].includes(path.id)&&guide.paths.some(p=>p.id===(path.id==='correccion'?'direccion_creativa':'correccion')&&p.state!=='No aplica')&&<button type="button" className="pg-secondary" onClick={()=>onSelect(path.id==='correccion'?'direccion_creativa':'correccion')}>{path.id==='correccion'?'Ir a proceso de Reunión creativa':'Ir a proceso de Corrección'} →</button>}</div>
-  {(request.error || next.error || creativeRequest.error) && <p role="alert">{request.error?.message ?? next.error?.message ?? creativeRequest.error?.message}</p>}
+  {(request.error || next.error) && <p role="alert">{request.error?.message ?? next.error?.message}</p>}
  </GuideStepLayout></section>;
 }
 function FinalPackage({ id, data }: { id: string; data: ProjectCommandCenter }) {
@@ -406,3 +407,4 @@ export function ProjectGuide({ id, data }: { id: string; data: ProjectCommandCen
   {!path?<ProjectProcessMap guide={guide} onSelect={select}>{finalPackage}</ProjectProcessMap>:finalPackage}
  </main>;
 }
+import {CreativeWorkflowPanel} from './CreativeWorkflowPanel';

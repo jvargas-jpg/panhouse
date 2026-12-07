@@ -32,6 +32,7 @@ export const proyectos = pgTable('proyectos', {
   // reparte el proyecto completo a un editor.
   editorId: uuid('editor_id').references(() => users.id, { onDelete: 'set null' }),
   audiocapitulosContinuadoEn: timestamp('audiocapitulos_continuado_en', { withTimezone: true }),
+  subtituloEstado: text('subtitulo_estado').$type<'pending'|'none'|'custom'>(),
 
   // --- NUEVOS ROLES (Alineados a Matriz IA) ---
   correctorId: uuid('corrector_id').references(() => users.id, { onDelete: 'set null' }),

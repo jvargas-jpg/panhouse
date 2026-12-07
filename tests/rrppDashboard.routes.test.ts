@@ -25,6 +25,8 @@ import {
   crearServicio,
 } from './helpers/fixtures.js';
 import { crearAppDePrueba } from './helpers/testApp.js';
+import {createSession} from '../server/helpers/session.js';
+import {crearUsuario} from './helpers/fixtures.js';
 
 describe('Inicio RRPP: fuentes canónicas, lifecycle y permisos', () => {
   let app: ReturnType<typeof crearAppDePrueba>;
@@ -596,7 +598,7 @@ describe('Inicio RRPP: fuentes canónicas, lifecycle y permisos', () => {
     'no permite datos ni acciones RRPP al rol %s',
     async (rol) => {
       const { p } = await preparado();
-      const cookie = await registrarYLoguear(
+      const cookie = ['disenador','corrector'].includes(rol)?'panhouse_sid='+await createSession((await crearUsuario(rol)).id):await registrarYLoguear(
         app,
         rol,
         rol === 'autor' ? p.autorId : undefined,

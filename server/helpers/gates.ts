@@ -89,15 +89,16 @@ export function evaluarGateAsignacionFormal(datos: DatosGateAsignacionFormal): R
 export interface DatosGateTituloAprobado {
   tituloDefinitivo: string | null | undefined;
   subtituloDefinitivo: string | null | undefined;
+  subtituloEstado?: 'pending'|'none'|'custom'|null;
 }
 
 // GATE-04 — Título y Subtítulo Aprobados: "Sin título no hay reunión
 // creativa" (confirmado por 3 fuentes independientes — ver el
 // comentario de proyectos.tituloDefinitivo en server/db/schema/proyectos.ts).
-// Subtítulo se trata igual de estricto que título: el Manual no admite
-// una reunión creativa con solo uno de los dos cerrados.
+// Un subtítulo pendiente no habilita las entregas finales. La elección
+// explícita de no llevar subtítulo sí resuelve ese requisito.
 export function evaluarGateTituloAprobado(datos: DatosGateTituloAprobado): ResultadoGate {
-  if (!datos.tituloDefinitivo?.trim() || !datos.subtituloDefinitivo?.trim()) {
+  if (!datos.tituloDefinitivo?.trim() || !datos.subtituloDefinitivo?.trim() && datos.subtituloEstado!=='none') {
     return { desbloqueado: false, motivo: 'El título y subtítulo definitivos todavía no están cerrados' };
   }
   return { desbloqueado: true };
@@ -157,16 +158,16 @@ export interface DatosGateMomentoReunionCreativa extends DatosGateTituloAprobado
 const CODIGOS_SERVICIO_CON_FEEDBACK_TRIPA_REQUERIDO = ['CR', 'EF'];
 
 // GATE-07 — Momento de Activación de la Reunión Creativa (Fase 5, 5C):
-// reutiliza GATE-04 (título/subtítulo definitivos) sin reimplementar esa
-// lógica — "SIN TÍTULO NO HAY REUNIÓN CREATIVA" sigue siendo la regla
-// base para TODOS los servicios. Crudo/Ghost suman una segunda
+// Exige título confirmado; el formulario permite definir el subtítulo
+// durante la preparación creativa o indicar que no corresponde.
+// Crudo/Ghost suman una segunda
 // condición real: no puede solicitarse antes del feedback de tripa
 // completa (proyectos.fechaFeedbackTripa, ya registrado por 5A). Sello
 // no tiene esa segunda condición — confirmado contra el Manual, no
 // asumido por omisión.
 export function evaluarGateMomentoReunionCreativa(datos: DatosGateMomentoReunionCreativa): ResultadoGate {
-  const gateTitulo = evaluarGateTituloAprobado(datos);
-  if (!gateTitulo.desbloqueado) return gateTitulo;
+  // Creative intake records whether the subtitle is pending, absent, or supplied.
+  if (!datos.tituloDefinitivo?.trim()) return {desbloqueado:false,motivo:'El título definitivo todavía no está confirmado'};
 
   return evaluarMomentoServicioCreativo(datos.servicioCodigo,datos.fechaFeedbackTripa);
 }

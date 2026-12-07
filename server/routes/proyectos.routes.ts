@@ -9,6 +9,7 @@ import { listarCorreccionesDeProyecto, solicitarCorreccion } from '../helpers/co
 import { listarReunionesExtraccion, eliminarSesionExtraccion, programarSesionesExtraccion, programarSesionesExtraccionSchema, editarSesionExtraccion, editarSesionExtraccionSchema, marcarSesionExtraccionCompletada, registrarMeetSesion, registrarMeetSesionSchema, registrarVideoSesion, registrarVideoSesionSchema, subirNotasSesion, subirNotasSesionSchema, editorSolicitaCambioSesion, editorRespondeCambioSesion, solicitarCambioSesionSchema, responderCambioSesionSchema, listarSolicitudesCambioSesion } from '../helpers/extraccion.js';
 import { ErrorFichaViva } from '../helpers/fichaViva.js';
 import { listarDireccionesCreativasDeProyecto, solicitarDireccionCreativa } from '../helpers/direccionCreativa.js';
+import {creativeMeetingDefaults,creativeMeetingSchema} from '../helpers/creativeMeeting.js';
 import { ALCANCES_CORRECCION } from '../helpers/correccionSla.js';
 import { actualizarDecisionPortada, actualizarManuscrito, listarMisLibros, verificarAccesoLibroAutor } from '../helpers/portalAutor.js';
 import { obtenerAutoresDeProyecto } from '../helpers/proyectosAutores.js';
@@ -621,7 +622,11 @@ export async function proyectosRoutes(app: FastifyInstance) {
   // Fase 5 (5C Dirección Creativa) — el Especialista solicita (GATE-07:
   // título + momento según servicio, reutiliza GATE-04 adentro).
   // Idempotente por ciclo 'concepto_portada' abierto.
-  app.post('/:id/direccion-creativa', { preHandler: [requireAuth, requireRole('especialista')] }, async (request, reply) => {
+  app.get('/:id/reunion-creativa/formulario',{preHandler:[requireAuth,requireRole('especialista','jefe_area')]},async(request,reply)=>{
+    const params=parseOrReply(idParamSchema,request.params,reply);if(!params)return;
+    try{return await creativeMeetingDefaults(params.id,request.user!);}catch(error){if(error instanceof AuthorPortalError)return reply.code(error.status).send({error:error.message});throw error;}
+  });
+  app.post('/:id/direccion-creativa', { preHandler: [requireAuth, requireRole('especialista')],bodyLimit:43_000_000 }, async (request, reply) => {
     const params = parseOrReply(idParamSchema, request.params, reply);
     if (!params) return;
     if (!request.user) {
@@ -633,7 +638,8 @@ export async function proyectosRoutes(app: FastifyInstance) {
       return reply.code(acceso.status).send({ error: acceso.error });
     }
 
-    const resultado = await solicitarDireccionCreativa(params.id, request.user.id);
+    const input=parseOrReply(creativeMeetingSchema,request.body,reply);if(!input)return;
+    const resultado = await solicitarDireccionCreativa(params.id, request.user.id,input);
     if (!resultado.ok) {
       return reply.code(resultado.status).send({ error: resultado.error });
     }

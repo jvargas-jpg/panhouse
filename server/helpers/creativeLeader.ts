@@ -66,7 +66,7 @@ export async function getCreativeWorkDetail(id:string,userId:string):Promise<Cre
   const workspace=(await workspaceSummaries([row.project.id])).get(row.project.id);
   const [designFolder]=workspace?.id?await db.select({url:projectDriveFolders.driveUrl}).from(projectDriveFolders)
     .where(and(eq(projectDriveFolders.workspaceId,workspace.id),eq(projectDriveFolders.key,'DESIGN'),eq(projectDriveFolders.status,'READY'))):[];
-  return {id,workItemId:row.wi.id,project:projectFor(row),state:view.processes[0]!.state,actions:view.tasks,
+  return {meetingForm:await readCreativeMeetingForm(id),id,workItemId:row.wi.id,project:projectFor(row),state:view.processes[0]!.state,actions:view.tasks,
     reunionRealizada:dc.reunionRealizada,fechaReunion:dc.fechaReunion,enlaceGrabacion:dc.enlaceGrabacion,briefEnlace:dc.briefEnlace,briefFeedback:dc.briefFeedback,
     fechaBriefEnviadoEspecialista:dc.fechaBriefEnviadoEspecialista,fechaBriefAprobadoAutor:dc.fechaBriefAprobadoAutor,
     recursoImagenUrl:dc.recursoImagenUrl,recursoConceptoPdfUrl:dc.recursoConceptoPdfUrl,concepts:data.concepts,
@@ -83,3 +83,4 @@ export async function getCreativeActivity(userId:string):Promise<CreativeActivit
   return rows.map(r=>({id:r.event.id,at:r.event.createdAt.toISOString(),label:creativeEvents[r.event.accion]!,actor:r.actor??'Sistema',projectTitle:r.title||'Proyecto #'+r.code,creativeProcessId:r.processId,
     href:'/?'+new URLSearchParams({vista:'proyectos-creativos',trabajo:r.processId,volver:'/'})}));
 }
+import {readCreativeMeetingForm} from './creativeMeeting.js';

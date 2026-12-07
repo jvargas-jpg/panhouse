@@ -4,7 +4,7 @@ import {direccionesCreativas,fichaDisenoPropuestas,fichasTrazabilidad,notificaci
 import type {Tx} from './tx.js';
 import {CreativeError} from './creativeLeader.js';
 import {registrarEvento} from './auditLog.js';
-import {evaluarGateBriefAprobadoParaConceptos,evaluarGateTituloAprobado} from './gates.js';
+import {evaluarGateBriefAprobadoParaConceptos,evaluarGateMomentoReunionCreativa,evaluarGateTituloAprobado} from './gates.js';
 import {obtenerEspecialistaActual} from './carga.js';
 
 export async function lockCreativeForLeader(tx:Tx,id:string,userId:string,allowCompleted=false){
@@ -16,7 +16,7 @@ export async function lockCreativeForLeader(tx:Tx,id:string,userId:string,allowC
   if(assignment?.usuarioId!==userId)throw new CreativeError(403,'Este trabajo pertenece a otro Líder Creativo.');
   const [wi]=await tx.select().from(workItems).where(eq(workItems.id,initial.workItemId));
   if(!dc||!p||['culminado','retirado'].includes(p.estado)||dc.tipo!=='concepto_portada'||!wi||wi.estado==='cancelado'||!allowCompleted&&(!!dc.fechaCierre||wi.estado==='completado'))throw new CreativeError(409,'Esta intervención ya no admite entregas creativas.');
-  if(!dc.fechaCierre){const gate=evaluarGateTituloAprobado(p);if(!gate.desbloqueado)throw new CreativeError(409,gate.motivo??'Falta confirmar el título definitivo.');}
+  if(!dc.fechaCierre){const gate=p.subtituloEstado==='pending'?evaluarGateMomentoReunionCreativa({...p,servicioCodigo:undefined}):evaluarGateTituloAprobado(p);if(!gate.desbloqueado)throw new CreativeError(409,gate.motivo??'Falta confirmar el título definitivo.');}
   return dc;
 }
 export async function deliverCreativeConcepts(id:string,concepts:{descripcion:string;enlace:string}[],userId:string){
@@ -58,13 +58,12 @@ export async function reviseCreativeConcept(id:string,conceptId:string,input:{de
       throw new CreativeError(409,'Este concepto está esperando revisión de otra persona.');
     }
     await tx.update(fichaDisenoPropuestas).set({...input,feedbackRrpp:null,feedbackAutor:null,revisedAt:new Date(),
-      fechaAprobadaRrpp:rrpp?null:concept.fechaAprobadaRrpp,fechaEnviadaAutor:null,estado:rrpp?'Pendiente RRPP':'Ajustada para autor'}).where(eq(fichaDisenoPropuestas.id,concept.id));
+      fechaAprobadaRrpp:null,fechaEnviadaAutor:null,estado:'Pendiente RRPP'}).where(eq(fichaDisenoPropuestas.id,concept.id));
     await registrarEvento(tx,{actorId:userId,accion:'CONCEPTO_AJUSTADO',entityType:'work_item',entityId:dc.workItemId,proyectoId:dc.proyectoId,
       detalles:{propuestaId:conceptId,source:rrpp?'RRPP':'AUTOR',previousUrl:concept.enlace,feedback:concept.feedbackAutor??concept.feedbackRrpp??concept.descripcion}});
     const [p]=await tx.select().from(proyectos).where(eq(proyectos.id,dc.proyectoId));
-    const specialist=rrpp?null:await obtenerEspecialistaActual(dc.proyectoId,p?.especialistaId??null,tx);
-    await tx.insert(notificaciones).values({proyectoId:dc.proyectoId,rolDestino:rrpp?'rrpp':'especialista',usuarioDestinoId:specialist,
-      mensaje:rrpp?'El Líder Creativo ajustó un concepto para tu revisión.':'El concepto ajustado está disponible para enviar al autor.'});
+    await tx.insert(notificaciones).values({proyectoId:dc.proyectoId,rolDestino:'rrpp',
+      mensaje:'El Líder Creativo entregó una nueva versión de portada para revisión de RRPP.'});
     return {ok:true};
   });
 }

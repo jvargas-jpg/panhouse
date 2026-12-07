@@ -19,6 +19,7 @@ export interface CreativeConcept {
   feedbackRrpp:string|null;feedbackAutor:string|null;
 }
 export interface CreativeWorkDetail {
+    meetingForm?:import('./creativeMeeting.js').CreativeMeetingRecord|null;
   id:string;workItemId:string;project:CreativeProject;state:string;actions:CreativeTask[];
   reunionRealizada:boolean;fechaReunion:string|null;enlaceGrabacion:string|null;
   briefEnlace:string|null;briefFeedback:string|null;fechaBriefEnviadoEspecialista:string|null;fechaBriefAprobadoAutor:string|null;

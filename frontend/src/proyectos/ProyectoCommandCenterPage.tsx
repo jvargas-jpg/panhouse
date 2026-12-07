@@ -11,6 +11,7 @@ import { useMe } from '../auth/useAuth';
 import { apiFetch } from '../lib/api';
 import { CrmSidebarLayout } from '../layout/CrmSidebarLayout';
 import { RoleProjectNavigation, retornoProyecto, destinoProyectos } from '../layout/RoleProjectNavigation';
+import { PanhouseLoader } from '../design-system/Brand';
 
 
 import { Actividad, Card, dateFicha, Equipo, Estado, ReadFields } from './fichaViva/FichaElements';
@@ -125,7 +126,7 @@ export function ProyectoCommandCenterPage() {
   return <CrmSidebarLayout contexto="fullscreen"   nav={<RoleProjectNavigation rol={user?.rol} origen={origen}/>}   contentMaxWidth="max-w-[1480px]" contentClassName="cc-container">
 
     <div className="cc-body"><nav className="cc-breadcrumb" aria-label="Ubicación"><Link to={back}>← {origenLabel(origen)}</Link><span>/</span><span>Proyecto editorial</span></nav>
-    {query.isPending ? <div className="cc-skeleton" role="status" aria-label="Cargando proyecto"><div/><div/><div/></div> : query.isError ? <Card title="No se pudo abrir el proyecto"><p role="alert">{query.error.message}</p><button className="fv-button" onClick={() => query.refetch()}>Reintentar</button></Card> : ficha && data && <>
+    {query.isPending ? <PanhouseLoader label="Preparando tu proyecto…"/> : query.isError ? <Card title="No se pudo abrir el proyecto"><p role="alert">{query.error.message}</p><button className="fv-button" onClick={() => query.refetch()}>Reintentar</button></Card> : ficha && data && <>
       <header className="cc-header"><div><span className="cc-eyebrow">{isAdmin ? 'ADMINISTRACIÓN · CONTEXTO COMPLETO' : jefe ? 'JEFATURA · SUPERVISIÓN EDITORIAL' : user?.rol==='rrpp' ? 'RRPP · COORDINACIÓN EDITORIAL' : 'ESPECIALISTA · COORDINACIÓN EDITORIAL'} <span>#{ficha.project.code}</span></span><h1>{ficha.project.title}</h1><p>{ficha.authors.map(a => a.name).join(' · ')}</p><div className="cc-meta"><span>{ficha.project.service}</span>{!guided&&<span>{ficha.project.unit}</span>}{guided&&<span>Especialista: {data.salud?.especialista?.nombre??'Pendiente'}</span>}<Estado state={ficha.project.macroState}/>{data.salud?.express.estado === 'confirmado' && <span className="cc-express">⚡ Express</span>}</div></div><div className="cc-header-side"><span>Fecha objetivo</span><strong>{dateFicha(data.salud?.fechaObjetivo ?? null)}</strong>{!guided&&<small>Actualizado {dateFicha(ficha.project.updatedAt)}</small>}</div></header>
       <nav className="cc-tabs" aria-label="Vistas del proyecto">{(guided ? [{id:'',label:jefe?'Supervisión':'Guía'}, {id:'ficha',label:'Información del proyecto'}, {id:'equipo',label:'Equipo'}, {id:'actividad',label:'Historial'}] : isAdmin ? tabsAdmin : tabs).map(t => <Link key={t.id} to={to(t.id)} aria-current={tab === t.id || guided && tab === 'operacion' && !t.id ? 'page' : undefined}>{t.label}</Link>)}</nav>
       {ficha.secondaryErrors.length > 0 && <p role="status" className="fv-notice">Consultas pendientes: {ficha.secondaryErrors.join(', ')}. <button onClick={() => query.refetch()}>Reintentar</button></p>}

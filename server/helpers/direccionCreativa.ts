@@ -1,4 +1,5 @@
 import {createCreativeMeetingRequest,decideCreativeRequest} from './creativeRequests.js';
+import type {CreativeMeetingInput} from '../../shared/creativeMeeting.js';
 import { and, desc, eq, isNotNull, isNull, ne,sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import type { Rol } from '../db/schema/index.js';
@@ -39,8 +40,8 @@ export type ResultadoAccion = { ok: true } | { ok: false; status: 400 | 403 | 40
 // el Especialista solicita. Idempotente: una solicitud 'concepto_portada'
 // abierta (work_item no completado/cancelado) para este proyecto no se
 // duplica — mismo criterio que solicitarCorreccion.
-export async function solicitarDireccionCreativa(proyectoId: string, actorId: string): Promise<ResultadoAccion & { id?: string }> {
-  try{return {ok:true,id:await createCreativeMeetingRequest(proyectoId,actorId)};}
+export async function solicitarDireccionCreativa(proyectoId: string, actorId: string, input?:CreativeMeetingInput): Promise<ResultadoAccion & { id?: string }> {
+  try{return {ok:true,id:await createCreativeMeetingRequest(proyectoId,actorId,input)};}
   catch(error){const e=error as {statusCode?:400|403|404|409;message:string};if(e.statusCode)return {ok:false,status:e.statusCode,error:e.message};throw error;}
 }
 
@@ -735,6 +736,6 @@ export async function listarPropuestasPendientesRrpp(): Promise<PropuestaPendien
     .innerJoin(workItemsTable, eq(direccionesCreativas.workItemId, workItemsTable.id))
     .innerJoin(proyectos, eq(direccionesCreativas.proyectoId, proyectos.id))
     .innerJoin(autores, eq(proyectos.autorId, autores.id))
-    .where(and(isNull(fichaDisenoPropuestas.fechaAprobadaRrpp),sql`coalesce(${fichaDisenoPropuestas.estado},'') not in ('Borrador','Devuelta por RRPP')`,isNull(direccionesCreativas.fechaCierre),sql`${workItemsTable.estado} not in ('completado','cancelado')`))
+    .where(and(isNull(fichaDisenoPropuestas.fechaAprobadaRrpp),sql`coalesce(${fichaDisenoPropuestas.estado},'') not in ('Borrador','Devuelta por RRPP','No seleccionada')`,isNull(direccionesCreativas.fechaCierre),sql`${workItemsTable.estado} not in ('completado','cancelado')`))
     .orderBy(fichaDisenoPropuestas.createdAt);
 }

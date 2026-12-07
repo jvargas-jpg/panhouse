@@ -14,6 +14,17 @@ async function approvedCoverKeys(projectId:string){
  return r.rows.map(row=>String(row.key));
 }
 async function approvalKey(projectId:string){return (await approvedCoverKeys(projectId))[0];}
+async function isCreativeLeaderForProject(projectId:string,userId:string){
+ const r=await db.execute(sql`SELECT 1 FROM project_assignments pa JOIN direcciones_creativas dc ON dc.work_item_id=pa.work_item_id JOIN work_items wi ON wi.id=dc.work_item_id WHERE wi.proyecto_id=${projectId} AND pa.tipo='lider_creativo' AND pa.usuario_id=${userId} AND pa.finalizado_en IS NULL LIMIT 1`);
+ return r.rows.length>0;
+}
+// El Líder Creativo no pasa por portalProject (ese helper solo conoce
+// autor/especialista/jefe_area): se valida con su propia asignación
+// activa de dirección creativa sobre el proyecto.
+export async function ensureCoverAccess(projectId:string,actor:AuthenticatedUser){
+ if(actor.rol==='lider_creativo'){ensure(await isCreativeLeaderForProject(projectId,actor.id),'Proyecto no encontrado',404);return;}
+ await portalProject(projectId,actor);
+}
 export async function currentBookCover(projectId:string){
  const keys=await approvedCoverKeys(projectId);if(!keys.length)return null;
  const [cover]=await db.select().from(bookCovers).where(and(eq(bookCovers.projectId,projectId),inArray(bookCovers.approvalKey,keys))).orderBy(desc(bookCovers.createdAt),desc(bookCovers.id)).limit(1);return cover??null;
@@ -21,15 +32,16 @@ export async function currentBookCover(projectId:string){
 export async function authorCoverUrls(ids:string[]){
  const entries=await Promise.all(ids.map(async id=>{const cover=await currentBookCover(id);return [id,cover?'/api/autor/projects/'+id+'/cover?v='+cover.id:null] as const;}));return new Map(entries);
 }
+const UPLOADER_ROLES=['especialista','lider_creativo'] as const;
 export async function bookCoverStatus(projectId:string,actor:AuthenticatedUser){
- await portalProject(projectId,actor);const key=await approvalKey(projectId),cover=await currentBookCover(projectId);
- return {canUpload:actor.rol==='especialista'&&!!key,reason:key?'Sube la imagen frontal de la portada aprobada. Se verá en el libro del Autor.':'La portada debe estar aprobada por el Autor antes de subir su imagen.',url:cover?'/api/proyectos/'+projectId+'/book-cover/image?v='+cover.id:null,uploadedAt:cover?.createdAt??null};
+ await ensureCoverAccess(projectId,actor);const key=await approvalKey(projectId),cover=await currentBookCover(projectId);
+ return {canUpload:(UPLOADER_ROLES as readonly string[]).includes(actor.rol)&&!!key,reason:key?'Sube la imagen frontal de la portada aprobada. Se verá en el libro del Autor.':'La portada debe estar aprobada por el Autor antes de subir su imagen.',url:cover?'/api/proyectos/'+projectId+'/book-cover/image?v='+cover.id:null,uploadedAt:cover?.createdAt??null};
 }
 export async function uploadBookCover(projectId:string,actor:AuthenticatedUser,input:Readable,name:string,mime:string){
- await portalProject(projectId,actor);ensure(actor.rol==='especialista','Acceso no autorizado',403);const key=await approvalKey(projectId);ensure(key,'Primero se necesita la aprobación de la portada por el Autor',409);
+ await ensureCoverAccess(projectId,actor);ensure((UPLOADER_ROLES as readonly string[]).includes(actor.rol),'Acceso no autorizado',403);const key=await approvalKey(projectId);ensure(key,'Primero se necesita la aprobación de la portada por el Autor',409);
  const file=await savePrivateMedia(input,name,mime,true);
  try{
-  await portalProject(projectId,actor);ensure(await approvalKey(projectId)===key,'La aprobación cambió mientras se subía la imagen. Revisa la portada vigente.',409);
+  await ensureCoverAccess(projectId,actor);ensure(await approvalKey(projectId)===key,'La aprobación cambió mientras se subía la imagen. Revisa la portada vigente.',409);
   await db.transaction(async tx=>{await tx.insert(bookCovers).values({...file,projectId,uploadedBy:actor.id,approvalKey:key});await tx.execute(sql`SELECT pg_notify('panhouse_author_portal',${JSON.stringify({projectId})})`);});
  }catch(e){await removePrivateMedia(file.storageKey);throw e;}
  return bookCoverStatus(projectId,actor);

@@ -188,7 +188,7 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
   } else if (process.tipo === 'direccion_creativa') {
    const c = facts.creative.find(c=>c.tipo==='concepto_portada');
    const gate = evaluarGateMomentoReunionCreativa({ servicioCodigo: facts.serviceCode, tituloDefinitivo: facts.p.tituloDefinitivo, subtituloDefinitivo: facts.p.subtituloDefinitivo, fechaFeedbackTripa: facts.p.fechaFeedbackTripa });
-   requirements = [req('title','Título y subtítulo definitivos',facts.p.tituloDefinitivo && facts.p.subtituloDefinitivo,'proyectos'),req('moment',gate.motivo ?? 'Hito editorial para reunión creativa',gate.desbloqueado,'evaluarGateMomentoReunionCreativa')];
+   requirements = [req('title','Título definitivo confirmado',facts.p.tituloDefinitivo,'proyectos'),req('moment',gate.motivo ?? 'Hito editorial para reunión creativa',gate.desbloqueado,'evaluarGateMomentoReunionCreativa')];
    complete = creativeReady(facts);
    const creativeRequest = requests.find(r=>r.tipo==='creativa' && ['pendiente','en_revision'].includes(r.estado));
    const proposal=facts.proposals.filter(p=>p.direccionCreativaId===c?.id).sort((a,b)=>b.createdAt.getTime()-a.createdAt.getTime())[0];

@@ -227,7 +227,7 @@ export function RrppProyectoDetalle({
     queryFn: () => fetchResumenProyecto(id),
     staleTime: 0,
     refetchOnWindowFocus: true,
-    refetchInterval: 60000,
+    refetchInterval: 15000,
   });
   const [revision, setRevision] = useState<ConceptosRrpp | null>(null);
   const [aviso, setAviso] = useState('');
@@ -711,6 +711,7 @@ export function RrppProyectoDetalle({
               )}
               {tab === 'conceptos' && (
                 <div className="grid gap-3">
+                  <CreativeWorkflowPanel projectId={p.id}/>
                   {p.creativa.revision.length > 0 && (
                     <div className="flex flex-wrap gap-2">
                       {p.creativa.revision.map((g) => (
@@ -938,3 +939,4 @@ export function RrppProyectoDetalle({
     </article>
   );
 }
+import {CreativeWorkflowPanel} from '../proyectos/CreativeWorkflowPanel';

@@ -14,6 +14,7 @@ import { habilitarPlanificacionRrpp } from './rrppLanzamientoGate.js';
 import type { EditorialReviewResponse } from '../../shared/editorialReview.js';
 import { automaticDeadline } from './planning/deadlines.js';
 import { currentAuthorMeetingIds, meetingDay } from '../../shared/authorMeetings.js';
+import {creativeWorkflows} from '../db/schema/creativeWorkflow.js';
 
 export const APPROVAL_TYPES = ['estructura','capitulo','tripa_completa','kit_editorial','brief_creativo','concepto_portada','muestra_diagramacion','cubierta_extendida','version_validada','aprobacion_final','otro_entregable'] as const;
 export type ApprovalType = typeof APPROVAL_TYPES[number];
@@ -118,6 +119,8 @@ async function resolveOrigin(tx:Tx,p:typeof proyectos.$inferSelect,type:Approval
     const proposal=type==='concepto_portada'?(await tx.select().from(fichaDisenoPropuestas).where(eq(fichaDisenoPropuestas.id,id)))[0]:null;
     const [c]=await tx.select().from(direccionesCreativas).where(eq(direccionesCreativas.id,proposal?.direccionCreativaId??id));
     ensure(c&&c.proyectoId===p.id&&!c.fechaCierre,'Intervención creativa no disponible');
+    const [guided]=await tx.select({id:creativeWorkflows.requestId}).from(creativeWorkflows).where(eq(creativeWorkflows.requestId,c.id));
+    ensure(!guided,'Este proyecto utiliza la guía creativa: revisa y firma el brief o decide sobre la portada desde esa guía.');
     ensure(type==='brief_creativo'?c.briefEnlace&&c.fechaBriefEnviadoEspecialista&&!c.fechaBriefAprobadoAutor:proposal?.fechaAprobadaRrpp&&!proposal.fechaAprobadaAutor,'El entregable no está liberado para el Autor');
     return {workItemId:c.workItemId,url:type==='brief_creativo'?c.briefEnlace:proposal?.enlace};
   }

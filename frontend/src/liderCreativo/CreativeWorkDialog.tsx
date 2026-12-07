@@ -1,4 +1,5 @@
 import { Dialog } from '../design-system/Dialog';
+import {CreativeMeetingSummary} from '../proyectos/CreativeMeetingSummary';
 import { useState } from 'react';
 import type {CreativeTask,CreativeWorkDetail} from '../../../shared/creativeLeader';
 import {useCreativeCommand,useCreativeDetail} from './creativeApi';
@@ -53,8 +54,10 @@ function CoverForm({data,command}:{data:CreativeWorkDetail;command:Command}){
 }
 function WorkContent({data,actionType,conceptId}:{data:CreativeWorkDetail;actionType?:string|null;conceptId?:string|null}){
   const command=useCreativeCommand(),action=data.actions.find(a=>a.type===actionType&&(!conceptId||a.conceptId===conceptId))??data.actions[0];
+  if(data.meetingForm)return <><CreativeWorkflowPanel projectId={data.project.id} requestId={data.id}/><details className="cwg-card"><summary>Formulario, manual de marca y referencias del Autor</summary><CreativeMeetingSummary meeting={data.meetingForm}/></details></>;
   return <><div className="cl-work-context"><div><span>Proyecto</span><strong>{data.project.title}</strong><p>{data.project.authors} · {data.project.service}</p></div><Estado state={action?.state??data.state}/><p>Especialista: {data.project.specialist??'Sin responsable registrado'}</p>
     <div className="cl-source-links"><DocumentLink href={data.workspace.rootUrl}>Carpeta del proyecto</DocumentLink><DocumentLink href={data.workspace.designUrl}>Carpeta de Diseño</DocumentLink><DocumentLink href={data.enlaceGrabacion}>Reunión creativa</DocumentLink></div></div>
+    <CreativeMeetingSummary meeting={data.meetingForm}/>
     {action?<section className="cl-action-form" key={action.id}><h3>{action.label}</h3><p className="cl-work-due">{creativeDate(action.dueAt)}</p>
       {(action.type==='BRIEF'||action.type==='BRIEF_ADJUSTMENT')&&<BriefForm data={data} command={command}/>}
       {action.type==='CONCEPTS'&&<ConceptsForm data={data} command={command}/>}
@@ -70,3 +73,4 @@ export function CreativeWorkDialog({id,actionType,conceptId,onClose}:{id:string;
  const query=useCreativeDetail(id);
  return <Dialog title="Trabajo creativo" onClose={onClose} className="ph-dialog-wide cl-work-dialog"><div className="cl-work-dialog-body">{query.isPending?<p role="status">Consultando trabajo…</p>:query.isError?<div role="alert"><p>{query.error.message}</p><button className="fv-button" onClick={()=>query.refetch()}>Reintentar consulta</button></div>:<WorkContent data={query.data} actionType={actionType} conceptId={conceptId}/>}</div></Dialog>;
 }
+import {CreativeWorkflowPanel} from '../proyectos/CreativeWorkflowPanel';

@@ -7,8 +7,8 @@ import {
   fetchPropuestasDeDireccionCreativa,
   registrarBriefAutor,
   registrarConceptoAutor,
-  solicitarDireccionCreativa,
 } from './direccionCreativaApi';
+import {CreativeMeetingRequestForm} from './CreativeMeetingRequestForm';
 
 function formatearFechaCorta(fecha: string | null): string {
   if (!fecha) return '—';
@@ -227,10 +227,7 @@ export function SeccionDireccionCreativaOperativa({ proyectoId, puedeOperar }: {
   const query = useQuery({ queryKey: ['direcciones-creativas', proyectoId], queryFn: () => fetchDireccionesCreativasDeProyecto(proyectoId) });
   const queryClient = useQueryClient();
 
-  const mutacionSolicitar = useMutation({
-    mutationFn: () => solicitarDireccionCreativa(proyectoId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['direcciones-creativas', proyectoId] }),
-  });
+  const [showForm,setShowForm]=useState(false);
 
   const direcciones = query.data?.direcciones ?? [];
 
@@ -243,8 +240,7 @@ export function SeccionDireccionCreativaOperativa({ proyectoId, puedeOperar }: {
         {puedeOperar && direcciones.length === 0 && !query.data?.solicitud && (
           <button
             type="button"
-            onClick={() => mutacionSolicitar.mutate()}
-            disabled={mutacionSolicitar.isPending}
+            onClick={() => setShowForm(true)}
             className="text-sm font-medium text-dorado hover:underline disabled:opacity-60"
           >
             + Solicitar reunión creativa
@@ -259,11 +255,7 @@ export function SeccionDireccionCreativaOperativa({ proyectoId, puedeOperar }: {
             No se pudo cargar{query.error instanceof Error ? `: ${query.error.message}` : ''}.
           </p>
         )}
-        {mutacionSolicitar.isError && (
-          <p role="alert" className="text-sm text-red-600">
-            No se pudo solicitar{mutacionSolicitar.error instanceof Error ? `: ${mutacionSolicitar.error.message}` : ''}.
-          </p>
-        )}
+        {showForm&&puedeOperar&&!query.data?.solicitud&&<CreativeMeetingRequestForm projectId={proyectoId} onCancel={()=>setShowForm(false)} onSaved={()=>{setShowForm(false);void queryClient.invalidateQueries({queryKey:['direcciones-creativas',proyectoId]});}}/>}
 
         {query.data && direcciones.length === 0 && !query.data.solicitud && (
           <p className="text-sm text-gray-500">Todavía no se solicitó Dirección Creativa para este proyecto.</p>

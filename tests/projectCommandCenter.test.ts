@@ -171,13 +171,13 @@ describe('Project Command Center: verdad compartida y permisos', () => {
       const p = await fixture();
       const a = (await get(p.id)).json(), b = (await get(p.id, jefeCookie)).json();
       const dc = a.procesos.find((x: { tipo: string }) => x.tipo === 'direccion_creativa');
-      expect(dc.motivoNoIniciado).toBe('El título y subtítulo definitivos todavía no están cerrados');
+      expect(dc.motivoNoIniciado).toBe('El título definitivo todavía no está confirmado');
       expect(dc.motivoNoIniciado).toBe(b.procesos.find((x: { tipo: string }) => x.tipo === 'direccion_creativa').motivoNoIniciado);
     });
     it('Dirección creativa con título cerrado ya no muestra motivo de bloqueo', async () => {
       const p = await fixture({ tituloDefinitivo: 'Título cerrado', subtituloDefinitivo: 'Subtítulo cerrado' });
       const dc = (await get(p.id)).json().procesos.find((x: { tipo: string }) => x.tipo === 'direccion_creativa');
-      expect(dc.motivoNoIniciado).toBe('Disponible para iniciar');
+      expect(dc.motivoNoIniciado).toBe('Completa la solicitud con la fecha acordada con el Autor y el Líder Creativo');
     });
     it('Calidad explica que se habilita con la primera versión de Diseño, y deja de ser "lo siguiente" al existir trabajo real', async () => {
       const p = await fixture();

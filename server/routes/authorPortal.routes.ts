@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import {authorCreativeMeetings,brandManualSchema,creativeMeetingFile,uploadBrandManual} from '../helpers/creativeMeeting.js';
 import { z } from 'zod';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
@@ -38,6 +39,16 @@ export async function authorPortalRoutes(app:FastifyInstance){
   app.post('/credentials/reset',{preHandler:limited},async req=>{const b=z.object({email:z.string().email().max(254)}).strict().parse(req.body);return requestAuthorReset(b.email);});
   app.post('/credentials/activate',{preHandler:limited},async req=>{const b=z.object({token:z.string().regex(/^[a-f0-9]{64}$/),password:z.string().min(12).max(200)}).strict().parse(req.body);return consumeAuthorToken(b.token,b.password);});
   const author=[requireAuth,requireRole('autor')],staff=[requireAuth,requireRole('especialista','jefe_area')];
+  app.get('/creative-meetings',{preHandler:author},async req=>({meetings:await authorCreativeMeetings(req.user!)}));
+  app.get('/creative-meetings/:id/files/:fileId',{preHandler:author},async(req,reply)=>{
+    const p=z.object({id,fileId:id}).parse(req.params),file=await creativeMeetingFile(p.id,p.fileId,req.user!);
+    reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff').header('Content-Security-Policy',"sandbox; default-src 'none'").header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+    return reply.type(file.mimeType).send(file.content);
+  });
+  app.post('/creative-meetings/:id/brand-manual',{preHandler:author,bodyLimit:28_100_000},async req=>{
+    try{return await uploadBrandManual(id.parse((req.params as {id:string}).id),brandManualSchema.parse(req.body),req.user!);}
+    catch(error){const e=error as {status?:number;message:string};if(e.status)throw new AuthorPortalError(e.status,e.message);throw error;}
+  });
   app.get('/projects',{preHandler:author},async req=>({projects:await authorProjects(req.user!)}));
   app.get('/projects/:id/cover',{preHandler:author},async(req,reply)=>{const projectId=id.parse((req.params as {id:string}).id);await portalProject(projectId,req.user!);const cover=await currentBookCover(projectId);ensure(cover,'Portada no disponible',404);return servePrivateMedia(req,reply,cover);});
   app.get('/projects/:id',{preHandler:author},async req=>{

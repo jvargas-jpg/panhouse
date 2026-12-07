@@ -12,7 +12,7 @@ import { contextosActivacion } from './solicitudesArea.js';
 import { ErrorFichaViva, resumenFichaViva, verificarAccesoFichaViva } from './fichaViva.js';
 import { NOMBRES_PROCESO, obtenerDashboardJefatura } from './jefatura.js';
 import { registrarEvento } from './auditLog.js';
-import { evaluarGateTituloAprobado } from './gates.js';
+import { evaluarGateMomentoReunionCreativa,evaluarGateTituloAprobado } from './gates.js';
 import { listValidations } from './validaciones.js';
 import type { ActorFicha } from './intakeRrpp.js';
 import type { ProjectCommandCenter, ProcesoProyecto, TrabajoProyecto } from '../../shared/projectCommandCenter.js';
@@ -143,8 +143,8 @@ export async function obtenerCommandCenter(id: string, actor: ActorFicha): Promi
     // resumen en una sola frase para no inventar una regla única.
     if (!ctx && !proceso.trabajos.length) {
       if (proceso.tipo === 'direccion_creativa') {
-        const gate = evaluarGateTituloAprobado(p);
-        proceso.motivoNoIniciado = gate.motivo ?? 'Disponible para iniciar';
+        const gate = evaluarGateMomentoReunionCreativa({...p,servicioCodigo:undefined});
+        proceso.motivoNoIniciado = gate.motivo ?? 'Completa la solicitud con la fecha acordada con el Autor y el Líder Creativo';
       } else if (proceso.tipo === 'calidad') proceso.motivoNoIniciado = 'Se habilita con la primera versión diagramada de Diseño';
       else if (proceso.tipo === 'soporte_digital') proceso.motivoNoIniciado = 'Se activa en la primera validación de Calidad';
       else if (proceso.tipo === 'diseno') {

@@ -31,5 +31,19 @@ export function MetricCard({ label, value, detail, icon }: { label: string; valu
   return <div className="ph-metric">{icon && <span className="ph-metric-icon">{icon}</span>}<p>{label}</p><strong>{value}</strong>{detail && <small>{detail}</small>}</div>;
 }
 export function Pagination({ total, page, pages, onPage, children }: { total: number; page: number; pages: number; onPage: (n: number) => void; children?: ReactNode }) {
-  return <footer className="ph-pagination"><span>{total} resultados</span><div>{children}<button type="button" aria-label="Página anterior" disabled={page <= 1} onClick={() => onPage(page - 1)}>‹</button><span>{page} / {pages}</span><button type="button" aria-label="Página siguiente" disabled={page >= pages} onClick={() => onPage(page + 1)}>›</button></div></footer>;
+  const pageCount = Math.max(1, pages);
+  const visiblePages = Array.from(new Set([1, page - 1, page, page + 1, pageCount]))
+    .filter(n => n >= 1 && n <= pageCount).sort((a, b) => a - b);
+  return <div className="ph-pagination">
+    <div className="ph-pagination-summary"><strong>{total} {total === 1 ? 'resultado' : 'resultados'}</strong><span role="status">Página {page} de {pageCount}</span></div>
+    {children && <div className="ph-pagination-options">{children}</div>}
+    <nav aria-label="Paginación" className="ph-pagination-controls">
+      <button type="button" className="ph-pagination-previous" aria-label="Página anterior" disabled={page <= 1} onClick={() => onPage(page - 1)}><span aria-hidden="true">←</span> Anterior</button>
+      <div className="ph-pagination-pages">{visiblePages.map((n, i) => <span key={n}>
+        {i > 0 && n - visiblePages[i - 1]! > 1 && <span className="ph-pagination-ellipsis" aria-hidden="true">…</span>}
+        <button type="button" aria-label={`Página ${n}`} aria-current={n === page ? 'page' : undefined} onClick={() => { if (n !== page) onPage(n); }}>{n}</button>
+      </span>)}</div>
+      <button type="button" className="ph-pagination-next" aria-label="Página siguiente" disabled={page >= pageCount} onClick={() => onPage(page + 1)}>Siguiente <span aria-hidden="true">→</span></button>
+    </nav>
+  </div>;
 }

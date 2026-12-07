@@ -16,6 +16,7 @@ export interface CreativePortfolioPage {
 }
 export interface CreativePortfolioConcept extends CreativeConcept {thumbnailUrl:string|null;statusLabel:string;approved:boolean}
 export interface CreativeProjectDetail {
+ meetingForm?:import('./creativeMeeting.js').CreativeMeetingRecord|null;
  summary:CreativeProjectSummary;concepts:CreativePortfolioConcept[];
  resources:{type:'CONCEPT_IMAGE'|'CONCEPT_PDF';label:string;url:string;conceptId:string;submittedAt:string|null}[];
  activity:CreativeProjectActivity[];workspace:{rootUrl:string|null;designUrl:string|null};

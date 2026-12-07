@@ -81,7 +81,7 @@ function Fila({
 }) {
   const p = tarea.proyecto;
   const destino =
-    tarea.lanzamiento?.href ?? (tarea.ingreso ? `/rrpp/ingresos?proyecto=${p.id}` : `/proyectos/${p.id}/ficha`);
+    tarea.lanzamiento?.href ?? (tarea.ingreso ? `/rrpp/ingresos?proyecto=${p.id}` : `/rrpp/proyectos?proyecto=${p.id}&tab=conceptos`);
   const boton =
     'whitespace-nowrap rounded-lg border border-amber-400/70 px-2.5 py-2 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-50 disabled:opacity-60';
   return (
@@ -101,8 +101,9 @@ function Fila({
             to={destino}
             className="break-words text-[13px] font-semibold leading-5 text-gray-900 hover:underline"
           >
-            {p.nombre}
+            {tarea.conceptos&&p.titulo?p.titulo:p.nombre}
           </Link>
+          {tarea.conceptos&&p.titulo&&<p className="mt-0.5 break-words text-[11px] text-slate-500">{p.nombre}</p>}
           <p className="mt-0.5 text-[11px] text-slate-500">#{p.codigo}</p>
         </div>
       </div>
@@ -262,7 +263,7 @@ export function RrppInbox({
     ingresos,
     conceptos,
     lanzamientos,
-    todos: [...ingresos, ...conceptos, ...lanzamientos],
+    todos: [...conceptos, ...ingresos, ...lanzamientos],
   };
   const filas = (proyectos ? ingresos : categorias[tab]).filter(
     (t) => !estado || t.ingreso?.estado === estado,

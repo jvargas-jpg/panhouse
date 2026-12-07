@@ -43,7 +43,7 @@ const conceptoPendiente = sql<boolean>`exists (select 1 from ficha_diseno_propue
   join direcciones_creativas d on d.id = p.direccion_creativa_id join work_items w on w.id = d.work_item_id
   where d.proyecto_id = ${proyectos.id} and d.tipo = 'concepto_portada' and d.fecha_cierre is null
   and w.estado not in ('completado', 'cancelado') and p.fecha_aprobada_rrpp is null
-  and p.estado is distinct from 'Devuelta por RRPP' and ${proyectos.estado} in ('en_proceso','retrasado'))`;
+  and coalesce(p.estado,'') not in ('Devuelta por RRPP','Borrador','No seleccionada') and ${proyectos.estado} in ('en_proceso','retrasado'))`;
 const contextoSql = sql<Contexto>`case when ${conceptoPendiente} then 'conceptos'
   when exists (select 1 from work_items w where w.proyecto_id = ${proyectos.id} and w.tipo = 'lanzamiento' and w.estado = 'en_progreso') then 'lanzamiento'
   when ${proyectos.notificadoJefatura} then 'enviado'

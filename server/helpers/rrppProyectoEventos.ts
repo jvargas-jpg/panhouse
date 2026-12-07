@@ -124,6 +124,16 @@ export const EVENTOS_PROYECTO_RRPP: Record<
     area: 'Creativa',
     etapa: 'creativa',
   },
+  CREATIVE_WORKFLOW_SUBMIT_COVERS: {
+    titulo: 'Líder Creativo envió propuestas de portada',
+    area: 'Creativa',
+    etapa: 'creativa',
+  },
+  CREATIVE_WORKFLOW_REVISE_COVER: {
+    titulo: 'Líder Creativo envió una nueva versión de portada',
+    area: 'Creativa',
+    etapa: 'creativa',
+  },
   CONCEPTO_APROBADO_RRPP: {
     titulo: 'RRPP aprobó un concepto de portada',
     area: 'RRPP',

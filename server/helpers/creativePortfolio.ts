@@ -24,7 +24,7 @@ const mapActivity=(e:EventRow):CreativeProjectActivity=>({id:e.id,at:e.at,label:
 function portfolioSql(userId:string,projectId?:string):SQL {
  return sql`${creativeSourceSql(userId,undefined,projectId)}, scoped as (
  select * from classified where assigned_to=${userId}
- and ((nullif(trim(definitive_title),'') is not null and nullif(trim(subtitle),'') is not null) or fecha_solicitud is not null or phase='COMPLETED')
+ and ((nullif(trim(definitive_title),'') is not null and (nullif(trim(subtitle),'') is not null or subtitle_state in ('pending','none'))) or fecha_solicitud is not null or phase='COMPLETED')
  ), representatives as (
  select distinct on (project_id) * from scoped
  order by project_id,actionable desc,(phase<>'COMPLETED') desc,created_at desc,work_item_id
@@ -59,8 +59,8 @@ function portfolioSql(userId:string,projectId?:string):SQL {
  ) c on true
  ), project_phases as (
  select *,case
- when phase<>'COMPLETED' and (nullif(trim(definitive_title),'') is null or nullif(trim(subtitle),'') is null) then 'TITLE_REQUIRED'
- when tipo='concepto_portada' and phase<>'COMPLETED' then case when phase='BRIEF' and not reunion_realizada then 'MEETING' else phase end
+ when phase<>'COMPLETED' and (nullif(trim(definitive_title),'') is null or (nullif(trim(subtitle),'') is null and coalesce(subtitle_state,'') not in ('pending','none'))) then 'TITLE_REQUIRED'
+ when tipo='concepto_portada' and phase<>'COMPLETED' then case when (phase='BRIEF' or guided_workflow is not null and guided_workflow->>'completedAt' is null) and not reunion_realizada then 'MEETING' else phase end
  when design_id is not null then case
    when version_id is null or version_feedback is not null then 'DESIGN_WORK'
    when review_result='aprobado' then 'COMPLETED'
@@ -99,7 +99,7 @@ function describe(row:ProjectRow):Pick<CreativeProjectSummary,'stateDetail'|'nex
   case 'MEETING':return {stateDetail:'Reunión por registrar',nextStep:'Registrar reunión creativa y preparar el brief.',waitingOn:null};
   case 'BRIEF':return {stateDetail:'Brief en elaboración',nextStep:'Finalizar el brief creativo.',waitingOn:null};
   case 'BRIEF_ADJUSTMENT':return {stateDetail:'Feedback del autor recibido',nextStep:'Ajustar el brief creativo.',waitingOn:null};
-  case 'CONCEPTS':return {stateDetail:'Conceptualización',nextStep:'Desarrollar de 2 a 3 conceptos de portada.',waitingOn:null};
+  case 'CONCEPTS':return {stateDetail:'Conceptualización',nextStep:'Preparar las propuestas de portada.',waitingOn:null};
   case 'CONCEPT_ADJUSTMENT':return {stateDetail:row.feedback_source==='RRPP'?'Ajustes solicitados por RRPP':'Feedback del autor recibido',nextStep:'Ajustar los conceptos de portada.',waitingOn:null};
   case 'RESOURCES':return {stateDetail:'Concepto aprobado por el autor',nextStep:'Entregar imagen fuente y concepto en PDF.',waitingOn:null};
   case 'WAIT_RRPP':return {stateDetail:'Esperando revisión de RRPP',nextStep:'RRPP debe revisar los conceptos.',waitingOn:'RRPP'};
@@ -161,7 +161,7 @@ export async function getCreativeProjectDetail(projectId:string,userId:string,pr
  const concepts=data.concepts.map(c=>({...c,thumbnailUrl:imageUrl(c.enlace),statusLabel:conceptStatus(c),approved:!!c.fechaAprobadaAutor}));
  const resources:CreativeProjectDetail['resources']=[];
  if(row.root_approved_id)for(const [type,label,url] of [['CONCEPT_IMAGE','Imagen fuente / Freepik',row.root_image_url],['CONCEPT_PDF','Concepto de portada en PDF',row.root_pdf_url]] as const)if(url){const delivery=data.deliveries.find(d=>d.type===type&&d.concept_id===row.root_approved_id);resources.push({type,label,url,conceptId:row.root_approved_id,submittedAt:delivery?.submitted_at??null});}
- return {summary:mapProject(row,new Date()),concepts,resources,activity:data.events.map(mapActivity),workspace:{rootUrl:usable?workspace.rootFolderUrl:null,designUrl:folder?.url??null},brief:{url:row.root_brief_url,approvedAt:row.root_brief_approved},
+ return {meetingForm:row.root_owned?await readCreativeMeetingForm(row.root_id):null,summary:mapProject(row,new Date()),concepts,resources,activity:data.events.map(mapActivity),workspace:{rootUrl:usable?workspace.rootFolderUrl:null,designUrl:folder?.url??null},brief:{url:row.root_brief_url,approvedAt:row.root_brief_approved},
  cover:row.version_url?{version:row.design_version_number as number,url:row.version_url,reviewResult:row.review_result}:null};
 }
 export async function getCreativeProjectConcept(projectId:string,conceptId:string,userId:string,processId?:string){
@@ -170,3 +170,4 @@ export async function getCreativeProjectConcept(projectId:string,conceptId:strin
  const action=detail.summary.currentWorkItem;
  return {concept,currentWorkItem:action?.conceptId===conceptId?action:null};
 }
+import {readCreativeMeetingForm} from './creativeMeeting.js';

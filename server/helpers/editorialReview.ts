@@ -182,7 +182,7 @@ export async function submitEditorialReview(projectId:string,input:SubmitEditori
     }else{
       const numbers=await chapterNumbers(p.id,tx);
       ensure(numbers.length>0&&numbers.every(n=>latest(rows,'chapter',n)?.status==='approved'),'Todos los capítulos deben estar aprobados por el Autor');
-      if(input.kind==='manuscript'){ensure(input.chaptersConfirmed===true,'Confirma que la tripa incluye todos los capítulos aprobados',400);ensure(await kitReady(p.id,tx),'Completa el kit editorial y los preliminares antes de enviar la tripa');}
+      if(input.kind==='manuscript'){ensure(input.chaptersConfirmed===true,'Confirma que la tripa incluye todos los capítulos aprobados',400);ensure(await kitReady(p.id,tx),'Completa el kit editorial y los preliminares antes de enviar la tripa');ensure(p.audiocapitulosContinuadoEn||latest(rows,'manuscript'),'Abre Audiocapítulos y pulsa Continuar antes de enviar la tripa');}
       else ensure(latest(rows,'manuscript')?.status==='approved','El Autor debe aprobar la tripa completa antes de elegir el título');
       workItemId=await crearWorkItemSiNoExiste(tx,{proyectoId:p.id,tipo:'edicion',businessKey:'tripa_completa'});originId=workItemId;
     }

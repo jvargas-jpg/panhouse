@@ -4,6 +4,8 @@ import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {StaticRouter} from 'react-router-dom/server';
 import {describe,it,expect,vi} from 'vitest';
 import {CreativeRequestsPage,CreativeRequestView,CreativeRequestRejectionForm} from './CreativeRequestsPage';
+import {CreativePendingRequests} from './CreativeDashboardParts';
+import type {CreativeDashboard} from '../../../shared/creativeLeader';
 import {creativeRequestFilters,creativeRequestWorkRoute} from './creativeRequestRoutes';
 import type {CreativeRequestDetail,CreativeRequestSummary,CreativeRequestPage} from '../../../shared/creativeRequests';
 vi.stubGlobal('React',React);
@@ -15,6 +17,11 @@ function render(data:CreativeRequestPage|undefined,url='/?vista=solicitudes',sel
 }
 const view=(data=detail)=>renderToStaticMarkup(<StaticRouter location="/?vista=solicitudes"><CreativeRequestView data={data} returnTo="/?vista=solicitudes&selectedRequest=request-qa" onAccept={()=>{}} onReject={()=>{}}/></StaticRouter>);
 describe('Solicitudes creativas · inbox y decisiones',()=>{
+ it('Inicio muestra las solicitudes recibidas con enlace directo al formulario antes de aceptarlas',()=>{
+  const data={pendingRequests:8,requests:Array.from({length:4},(_,i)=>({id:'new-'+i,project:{...summary.project,title:'Solicitud recibida '+i},label:'Reunión creativa',requestedAt:summary.requestedAt,workItemId:null}))} as CreativeDashboard;
+  const html=renderToStaticMarkup(<StaticRouter location="/"><CreativePendingRequests data={data}/></StaticRouter>);expect(html).toContain('Solicitudes por revisar');expect(html).toContain('>8</span>');expect(html).toContain('Solicitud recibida 0');expect(html).not.toContain('Solicitud recibida 3');expect(html).toContain('href="/?vista=solicitudes&amp;selectedRequest=new-0"');expect(html).toContain('Revisar solicitud');expect(html).toContain('Ver todas las solicitudes');
+  expect(renderToStaticMarkup(<StaticRouter location="/"><CreativePendingRequests data={{...data,pendingRequests:0,requests:[]}}/></StaticRouter>)).toBe('');
+ });
  it('inicia en Pendientes y muestra seis columnas, filtros reales y selección por teclado sin controles de creación',()=>{const html=render(page([summary]),'/?vista=solicitudes&selectedRequest=request-qa',detail);expect(html).toContain('aria-pressed="true"');expect(html).toContain('Fecha solicitud');expect(html).toContain('Especialista solicitante');expect(html).toContain('tabindex="0" aria-selected="true"');expect(html).not.toMatch(/Nueva solicitud|Nueva tarea|Crear intervención/);expect(html).not.toContain('En revisión');});
  it('counts y categorías proceden de la respuesta, sin progreso ni pipeline ficticios',()=>{const data=page([summary]);data.counts.statuses.ACCEPTED=17;const html=render(data);expect(html).toContain('<strong>17</strong>');expect(html).toContain('Todas');expect(html).toContain('Rechazadas');expect(html).not.toMatch(/\d de 5|\d%|progressbar|Convertida.*Cerrada/);});
  it('detail distingue solicitante original de Especialista vigente y presenta contexto, gate y conversión',()=>{const html=view();expect(html).toContain('Solicitante original');expect(html).toContain('Especialista vigente');expect(html).toContain('Contexto derivado del flujo editorial');expect(html).toContain('Al aceptar se iniciará');expect(html).toContain('Registrar reunión creativa y elaborar el brief');expect(html).toContain('Aceptar e iniciar');expect(html).toContain('Rechazar solicitud');expect(html).not.toContain('Revisar solicitud');});

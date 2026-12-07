@@ -3,6 +3,7 @@ export interface ProyectoRrpp {
   id: string;
   codigo: string;
   nombre: string;
+  titulo?: string | null;
   autores: { nombre: string }[];
   servicio: { codigo: string; nombre: string };
   subtipoCrudo: string | null;

@@ -56,7 +56,7 @@ import {guardLegacyAuthorDecision} from './helpers/authorLegacyGuard.js';
 import type { CorporateDriveOperation } from './modules/integrations/google-drive/corporate.js';
 import {correctionExternalRoutes} from './routes/correctionExternal.routes.js';
 
-export function buildApp(options: { validationDrive?: CorporateDriveOperation; preparationDrive?:CorporateDriveOperation; correctionDrive?:CorporateDriveOperation } = {}) {
+export function buildApp(options: { validationDrive?: CorporateDriveOperation; preparationDrive?:CorporateDriveOperation; correctionDrive?:CorporateDriveOperation; creativeDrive?:CorporateDriveOperation } = {}) {
   const app = Fastify({
     logger: process.env.NODE_ENV === 'test' ? false : {
       serializers: { req: request => ({ method:request.method, url:safeRequestUrl(request.url), hostname:request.hostname,
@@ -68,6 +68,8 @@ export function buildApp(options: { validationDrive?: CorporateDriveOperation; p
   app.register(cookie);
   app.register(correctionExternalRoutes,{prefix:'/api',drive:options.correctionDrive});
   app.register(authorPortalRoutes,{prefix:'/api/autor'});
+  app.register(creativeWorkflowRoutes,{prefix:'/api/creative-workflow',drive:options.creativeDrive});
+  app.register(creativeWorkflowRoutes,{prefix:'/api/autor/creative-workflow',drive:options.creativeDrive,authorOnly:true});
   app.register(authorPortalEventsRoutes,{prefix:'/api/autor'});
   app.register(projectEventsRoutes,{prefix:'/api'});
   app.addHook('preHandler',enforceSessionContext);
@@ -124,3 +126,4 @@ export function buildApp(options: { validationDrive?: CorporateDriveOperation; p
 
   return app;
 }
+import {creativeWorkflowRoutes} from './routes/creativeWorkflow.routes.js';

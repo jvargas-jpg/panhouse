@@ -47,7 +47,8 @@ function ReviewUploadForm({guide,kind,number,previous,onDone}:{guide:EditorialRe
 export function EditorGuidedProject({guide:g,onBack,onRefetch}:{guide:EditorialReviewGuide;onBack:()=>void;onRefetch:()=>Promise<void>}){
   const [setupError,setSetupError]=useState('');
   useEffect(()=>{let active=true;void apiFetch('/editores/proyectos/'+g.projectId+'/preparar-edicion',{method:'POST'}).catch(e=>{if(active)setSetupError(e instanceof Error?e.message:'No se pudo preparar la carpeta de estructura.');});return()=>{active=false;};},[g.projectId]);
-  const [chosenStep,setStep]=useState<string|null>(null),[chapter,setChapter]=useState<number|null>(null),[extra,setExtra]=useState('');
+  // Refreshing saved data updates progress, but only the Editor advances the screen.
+  const [chosenStep,setStep]=useState<string>(g.currentStep),[chapter,setChapter]=useState<number|null>(null),[extra,setExtra]=useState('');
   const [audioContinuing,setAudioContinuing]=useState(false),[audioError,setAudioError]=useState('');
   async function continueAudio(){
     if(audioContinuing)return;setAudioContinuing(true);setAudioError('');
@@ -55,7 +56,7 @@ export function EditorGuidedProject({guide:g,onBack,onRefetch}:{guide:EditorialR
     catch(e){setAudioError(e instanceof Error?e.message:'No se pudo continuar. Inténtalo de nuevo.');}
     finally{setAudioContinuing(false);}
   }
-  const step=(chosenStep??g.currentStep) as EditorialReviewGuide['currentStep'];
+  const step=chosenStep as EditorialReviewGuide['currentStep'];
   const numbers=g.chapters.map(c=>c.number),activeNumber=chapter??g.chapters.find(c=>c.latest?.status==='changes_requested'||!c.latest)?.number??numbers[0]??1;
   const current=g.chapters.find(c=>c.number===activeNumber);
   const allApproved=g.chapters.length>0&&g.chapters.every(c=>c.latest?.status==='approved');
