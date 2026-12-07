@@ -799,6 +799,41 @@
       "when": 1795529928135,
       "tag": "0113_author_portal_realtime",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1795564127714,
+      "tag": "0114_chat_and_book_covers",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1796503335637,
+      "tag": "0115_gifted_la_nuit",
+      "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1796510657953,
+      "tag": "0116_amusing_elektra",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1796602328636,
+      "tag": "0117_external_correction_portal",
+      "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1796607233293,
+      "tag": "0118_optional_audio_chapter_step",
+      "breakpoints": true
     }
   ]
 }

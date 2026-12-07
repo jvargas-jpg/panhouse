@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, inArray, isNull, isNotNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, isNotNull, notInArray, or, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { approvalArtifacts, approvalRequests, authorDocuments, authorMailOutbox, auditLogs, capitulos, direccionesCreativas, disenos, disenoVersiones, editorialDeliveries, fichaCalidadFases, fichaDisenoPropuestas, fichasTrazabilidad, notificaciones, pausas, preparacionesProyecto, projectAssignments, proyectos, proyectosAutores, reunionesExtraccion, servicios, solicitudesArea, users, workItems } from '../db/schema/index.js';
 import type { AuthenticatedUser } from './session.js';
@@ -13,6 +13,7 @@ import { calcularFechaPautadaFeedbackCapitulo, calcularFechaPautadaFeedbackTripa
 import { habilitarPlanificacionRrpp } from './rrppLanzamientoGate.js';
 import type { EditorialReviewResponse } from '../../shared/editorialReview.js';
 import { automaticDeadline } from './planning/deadlines.js';
+import { currentAuthorMeetingIds, meetingDay } from '../../shared/authorMeetings.js';
 
 export const APPROVAL_TYPES = ['estructura','capitulo','tripa_completa','kit_editorial','brief_creativo','concepto_portada','muestra_diagramacion','cubierta_extendida','version_validada','aprobacion_final','otro_entregable'] as const;
 export type ApprovalType = typeof APPROVAL_TYPES[number];
@@ -58,29 +59,41 @@ export async function authorProjects(actor:AuthenticatedUser){
     state:proyectos.estado,specialist:users.nombre,activePause:sql<boolean>`EXISTS (SELECT 1 FROM pausas pa WHERE pa.proyecto_id=${proyectos.id} AND pa.fecha_fin IS NULL AND pa.fecha_inicio<=now())`,edicion:fichasTrazabilidad.edicionEstatus,correccion:fichasTrazabilidad.correccionEstatus,diseno:fichasTrazabilidad.disenoEstatus,calidad:fichasTrazabilidad.calidadEstatus,
     workStage:sql<string|null>`(SELECT CASE WHEN wi.tipo='calidad' AND EXISTS(SELECT 1 FROM ficha_calidad_fases q WHERE q.work_item_id=wi.id AND q.numero_fase>=3) THEN 'preparacion_final' ELSE wi.tipo END FROM work_items wi WHERE wi.proyecto_id=${proyectos.id} AND wi.tipo IN ('edicion','correccion','diseno','calidad','lanzamiento','impresion','distribucion') AND wi.estado IN ('en_progreso','bloqueado','pendiente') ORDER BY CASE wi.tipo WHEN 'edicion' THEN 1 WHEN 'correccion' THEN 2 WHEN 'diseno' THEN 3 WHEN 'calidad' THEN 4 ELSE 5 END, wi.created_at LIMIT 1)`})
     .from(proyectos).innerJoin(servicios,eq(proyectos.servicioId,servicios.id)).leftJoin(users,eq(users.id,especialistaActualSql)).leftJoin(fichasTrazabilidad,eq(fichasTrazabilidad.proyectoId,proyectos.id)).where(authorScope(actor.autorId)).orderBy(desc(proyectos.createdAt));
+  const {authorJourneys}=await import('./authorJourney.js');
+  const journeys=await authorJourneys(rows.map(p=>p.id),actor);
+  const {authorCoverUrls}=await import('./bookCovers.js');
+  const covers=await authorCoverUrls(rows.map(p=>p.id));
   return rows.map(({edicion,correccion,diseno,calidad,workStage,state,activePause,...p})=>{
     const stage=state==='culminado'?6:workStage?({edicion:1,correccion:2,diseno:3,calidad:4,preparacion_final:5,lanzamiento:6,impresion:5,distribucion:6}[workStage]??0):calidad?4:diseno?3:correccion?2:edicion?1:0;
-    return {...p,estimatedDate:state==='pausado'||activePause?null:p.estimatedDate,stage,stageLabel:PORTAL_STAGES[stage],status:state==='pausado'||activePause?'En pausa':state==='stand_by'?'En espera':state==='retirado'?'Cerrado':state==='culminado'?'Publicado':'En curso',nextMilestone:PORTAL_STAGES[Math.min(stage+1,6)]};
+    const journey=journeys.get(p.id);
+    return {...p,journey,coverUrl:covers.get(p.id)??null,estimatedDate:state==='pausado'||activePause?null:p.estimatedDate,stage,stageLabel:PORTAL_STAGES[stage],status:state==='pausado'||activePause?'En pausa':state==='stand_by'?'En espera':state==='retirado'?'Cerrado':state==='culminado'?'Publicado':journey?.headline==='Tu libro aún no empezó'?'Por comenzar':'En curso',nextMilestone:journey?.headline??PORTAL_STAGES[Math.min(stage+1,6)]};
   });
 }
 // "Tienes las siguientes reuniones": sesiones de extracción (Escritura
 // Fantasma) que el Especialista programó y aún no se realizan — mismo
 // criterio de ownership (authorScope) que el resto del portal.
-export async function authorUpcomingMeetings(actor:AuthenticatedUser,projectId?:string){
+export async function authorUpcomingMeetings(actor:AuthenticatedUser,projectId?:string,now=new Date()){
   ensure(actor.rol==='autor'&&actor.autorId,'Acceso no autorizado',403);
+  const today=meetingDay(now),dayStart=new Date(today+'T00:00:00-04:00');
   const extraction=await db.select({kind:sql<'extraccion'>`'extraccion'`,id:reunionesExtraccion.id,projectId:reunionesExtraccion.proyectoId,projectTitle:proyectos.titulo,fechaHora:reunionesExtraccion.fechaHora,duracionMinutos:reunionesExtraccion.duracionMinutos,meetUrl:reunionesExtraccion.meetUrl,
+    numero:reunionesExtraccion.numero,tipo:reunionesExtraccion.tipo,realizada:reunionesExtraccion.realizada,
     // Propuesta del Editor para cambiar esta sesión, esperando que el Autor
     // la acepte o la rechace (ver autorRespondeCambioSesion).
     solicitudCambioId:sql<string|null>`(SELECT id FROM reunion_extraccion_solicitudes s WHERE s.reunion_id=${reunionesExtraccion.id} AND s.estado='pendiente' AND s.solicitado_por='editor' LIMIT 1)`,
     solicitudCambioFechaHora:sql<string|null>`(SELECT fecha_hora_propuesta FROM reunion_extraccion_solicitudes s WHERE s.reunion_id=${reunionesExtraccion.id} AND s.estado='pendiente' AND s.solicitado_por='editor' LIMIT 1)`,
     solicitudCambioMotivo:sql<string|null>`(SELECT motivo FROM reunion_extraccion_solicitudes s WHERE s.reunion_id=${reunionesExtraccion.id} AND s.estado='pendiente' AND s.solicitado_por='editor' LIMIT 1)`})
     .from(reunionesExtraccion).innerJoin(proyectos,eq(proyectos.id,reunionesExtraccion.proyectoId))
-    .where(and(authorScope(actor.autorId!),projectId?eq(proyectos.id,projectId):undefined,eq(reunionesExtraccion.realizada,false),gt(reunionesExtraccion.fechaHora,new Date())))
-    .orderBy(asc(reunionesExtraccion.fechaHora));
+    .where(and(authorScope(actor.autorId!),projectId?eq(proyectos.id,projectId):undefined,gte(reunionesExtraccion.fechaHora,dayStart),notInArray(proyectos.estado,['culminado','retirado'])))
+    .orderBy(asc(reunionesExtraccion.fechaHora),asc(reunionesExtraccion.numero));
   const initial=await db.select({id:proyectos.id,projectId:proyectos.id,projectTitle:sql<string>`coalesce(${proyectos.tituloDefinitivo},${proyectos.titulo},'Tu proyecto editorial')`,fechaHora:preparacionesProyecto.reunionOperativaFecha,meetUrl:preparacionesProyecto.reunionOperativaMeetUrl})
     .from(preparacionesProyecto).innerJoin(proyectos,eq(proyectos.id,preparacionesProyecto.proyectoId))
     .where(and(authorScope(actor.autorId),projectId?eq(proyectos.id,projectId):undefined,isNull(preparacionesProyecto.primerContactoEn),eq(preparacionesProyecto.reunionOperativaRealizada,false),isNotNull(preparacionesProyecto.reunionOperativaEnviadaEn),isNotNull(preparacionesProyecto.reunionOperativaMeetUrl),notInArray(proyectos.estado,['culminado','retirado'])));
-  return [...initial.map(m=>({...m,kind:'operativa_inicial' as const,duracionMinutos:null,solicitudCambioId:null,solicitudCambioFechaHora:null,solicitudCambioMotivo:null})),...extraction];
+  const current=currentAuthorMeetingIds(extraction,now),initialProjects=new Set(initial.map(m=>m.projectId));
+  const finishedToday=new Set(extraction.filter(m=>m.realizada&&m.fechaHora&&meetingDay(m.fechaHora)===today).map(m=>m.projectId));
+  return [...initial.map(m=>({...m,kind:'operativa_inicial' as const,isCurrent:true,canJoin:true,timing:'initial' as const,duracionMinutos:null,solicitudCambioId:null,solicitudCambioFechaHora:null,solicitudCambioMotivo:null})),...extraction.filter(m=>!m.realizada).map(({realizada:_,...m})=>{
+    const isCurrent=current.has(m.id)&&!initialProjects.has(m.projectId);
+    return {...m,isCurrent,canJoin:isCurrent&&!!m.meetUrl,timing:m.fechaHora&&m.fechaHora<now?'late' as const:m.fechaHora&&meetingDay(m.fechaHora)===today?'today' as const:'upcoming' as const,waitingUntilTomorrow:!isCurrent&&finishedToday.has(m.projectId)};
+  })];
 }
 export async function portalDocuments(actor:AuthenticatedUser,projectId?:string){
   ensure(actor.autorId&&actor.rol==='autor','Acceso no autorizado',403);
@@ -223,6 +236,8 @@ async function applyDomainDecision(tx:Tx,r:typeof approvalRequests.$inferSelect,
     if(!history)await tx.insert(notificaciones).values({proyectoId:p.id,rolDestino:'editor',usuarioDestinoId:p.editorId,mensaje:'Hay observaciones del Autor para aplicar. Coordina con el Especialista.'});
   }
 }
+import {assertDevelopmentFileOmission} from './developmentFiles.js';
+
 export async function decideApproval(id:string,input:{decision:'approved'|'changes_requested';feedback?:string;editorialResponse?:EditorialReviewResponse;external?:{channel:string;receivedAt:string;evidence:string;reason:string}},actor:AuthenticatedUser,transaction?:Tx){
   ensure(input.decision==='approved'||input.decision==='changes_requested','Decisión inválida',400);
   const decide=async(tx:Tx)=>{
@@ -232,16 +247,18 @@ export async function decideApproval(id:string,input:{decision:'approved'|'chang
     if(actor.rol==='autor')ensure(r.authorId===actor.autorId&&!input.external,'Aprobación no encontrada',404);
     else ensure(input.external&&['especialista','jefe_area'].includes(actor.rol),'La decisión externa requiere evidencia',400);
     ensure(r.status==='pending','Esta decisión ya está registrada');
-    ensure(input.decision!=='changes_requested'||input.feedback?.trim()||r.editorialReview?.kind==='titles'||input.editorialResponse?.feedbackFile,'Explica los cambios solicitados',400);
+    if(input.editorialResponse?.omitUpload||r.editorialReview?.omitUpload)assertDevelopmentFileOmission();
+    ensure(input.decision!=='changes_requested'||input.editorialResponse?.omitUpload||input.feedback?.trim()||r.editorialReview?.kind==='titles'||input.editorialResponse?.feedbackFile,'Explica los cambios solicitados',400);
     if(r.editorialReview){
+      ensure(actor.rol==='autor'&&!input.external,'Solo el Autor puede aprobar estas revisiones editoriales',403);
       ensure(!['culminado','retirado','pausado','stand_by'].includes(p.estado),'El proyecto está cerrado o en pausa');
-      if(input.decision==='changes_requested'&&r.editorialReview.kind!=='titles')ensure(input.editorialResponse?.feedbackFile,'Sube el documento con tus comentarios',400);
+      if(input.decision==='changes_requested'&&r.editorialReview.kind!=='titles')ensure(input.editorialResponse?.feedbackFile||input.editorialResponse?.omitUpload,'Sube el documento con tus comentarios',400);
       if(input.decision==='approved'&&r.editorialReview.kind==='titles')ensure(input.editorialResponse?.selectedTitle&&r.editorialReview.proposedTitles?.includes(input.editorialResponse.selectedTitle),'Elige uno de los títulos propuestos',400);
     }else ensure(!input.editorialResponse,'Esta aprobación no pertenece a la guía editorial',400);
     const [revoked]=await tx.select({id:authorDocuments.id}).from(approvalArtifacts).innerJoin(authorDocuments,eq(authorDocuments.id,approvalArtifacts.documentId)).where(and(eq(approvalArtifacts.approvalId,id),sql`${authorDocuments.revokedAt} IS NOT NULL`));
     ensure(!revoked,'Un documento fue retirado. Contacta a tu Especialista.');
     await resolveOriginForDecision(tx,r,p);
-    const now=new Date(),effectiveAt=input.external?new Date(input.external.receivedAt):now,approved=input.decision==='approved',feedback=input.feedback?.trim()||null;
+    const now=new Date(),effectiveAt=input.external?new Date(input.external.receivedAt):now,approved=input.decision==='approved',feedback=input.feedback?.trim()||(input.editorialResponse?.omitUpload?'Archivo con comentarios omitido en desarrollo.':null);
     const [decided]=await tx.update(approvalRequests).set({status:input.decision,feedback,decidedAt:effectiveAt,recordedBy:actor.id,externalEvidence:input.external??null,editorialResponse:input.editorialResponse??null}).where(eq(approvalRequests.id,id)).returning();
     await applyDomainDecision(tx,{...r,recordedBy:actor.id},p,approved,feedback,effectiveAt);
     await tx.update(workItems).set({estado:'completado',gateBloqueante:null,fechaFinReal:diaCaracas(now)}).where(eq(workItems.id,r.waitWorkItemId));

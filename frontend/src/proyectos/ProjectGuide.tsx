@@ -1,6 +1,7 @@
 import { PreparationFiles, PreparationFilesSummary } from './PreparationFiles';
 import { EditorAssignment } from './EditorAssignment';
 import { GuideStepLayout, guideStageCopy } from './GuideStepLayout';
+import { finalPackageContext, guideActionTip, guideStageContext } from './guideStageContext';
 import { INITIAL_PREPARATION_DOCUMENTS } from '../../../shared/preparationDocuments';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,12 +22,15 @@ import './projectGuide.css';
 import './operationExperience.css';
 import { operationalDate } from './OperationHomePage';
 import { registrarBriefAutor, registrarConceptoAutor, solicitarDireccionCreativa } from './direccionCreativaApi';
+import {CorrectionContractPanel} from './CorrectionContractPanel';
 import { CorrectionGuideStep } from './SeccionCorreccionOperativa';
 import { fetchDecision, responderInfoDecision } from '../jefatura/decisionesApi';
 import { ChapterProgress, ProjectProgress, progressFor } from './ProjectProgress';
 import { ProjectProcessMap } from './ProjectProcessMap';
 import { StageTiming, ProjectPlanningSummary } from './ProjectPlanning';
 import { projectEntryPath } from './projectGuideNavigation';
+import { ProjectBookCover } from './ProjectBookCover';
+import {EditorialTrackingPanel} from './EditorialTrackingPanel';
 
 export function Requirements({ items }: { items: GuideRequirement[] }) {
  return <ul className="pg-requirements">{items.map(r => <li key={r.id} className={r.satisfied ? 'pg-done' : ''}><span aria-hidden="true">{r.satisfied ? '✓' : '○'}</span>{r.label}</li>)}</ul>;
@@ -184,11 +188,18 @@ function formatFechaHora(iso: string) {
 function fechaHoraCaracasInput(fecha: string | null) {
  return fecha ? new Date(new Date(fecha).getTime()-4*3600000).toISOString().slice(0,16) : '';
 }
-function ScheduledExtractionSession({id, sesion, editor,editable=true}:{id:string;sesion:ReunionExtraccion;editor:string|null;editable?:boolean}) {
+function ScheduledExtractionSession({id, sesion, editor,editable=true,canDelete=false}:{id:string;sesion:ReunionExtraccion;editor:string|null;editable?:boolean;canDelete?:boolean}) {
  const cache=useQueryClient();
  const [editando,setEditando]=useState(false);
  const [fechaHora,setFechaHora]=useState(()=>fechaHoraCaracasInput(sesion.fechaHora));
  const [duracion,setDuracion]=useState(()=>String(sesion.duracionMinutos??90));
+ const borrar=useMutation({
+  mutationFn:()=>apiFetch('/proyectos/'+id+'/extraccion/'+sesion.id,{method:'DELETE'}),
+  onSuccess:()=>{
+   cache.setQueryData<{reuniones:ReunionExtraccion[]}>(['extraccion',id],prev=>prev?{...prev,reuniones:prev.reuniones.filter(s=>s.id!==sesion.id)}:prev);
+   void cache.invalidateQueries({queryKey:['extraccion',id]});invalidarOperacion(cache,id);
+  },
+ });
  const guardar=useMutation({
   mutationFn:()=>apiFetch<{reunion:ReunionExtraccion}>('/proyectos/'+id+'/extraccion/'+sesion.id,{method:'PATCH',body:JSON.stringify({fechaHora:new Date(fechaHora+'-04:00').toISOString(),duracionMinutos:Number(duracion)})}),
   onSuccess:result=>{
@@ -197,7 +208,7 @@ function ScheduledExtractionSession({id, sesion, editor,editable=true}:{id:strin
   },
  });
  return <li className="pg-schedule-item">
-  <strong>Extracción {sesion.numero}</strong>
+  <strong>{sesion.tipo==='estructura'?'Reunión de estructura':'Extracción '+sesion.numero}</strong>
   {editando ? <form className="pg-form" onSubmit={e=>{e.preventDefault();guardar.mutate();}}>
    <label>Fecha y hora · Caracas<input type="datetime-local" required value={fechaHora} onChange={e=>setFechaHora(e.target.value)}/></label>
    <label>Duración (minutos)<input type="number" required min="1" max="600" value={duracion} onChange={e=>setDuracion(e.target.value)}/></label>
@@ -206,8 +217,12 @@ function ScheduledExtractionSession({id, sesion, editor,editable=true}:{id:strin
   </form> : <>
    <span>Fecha: {sesion.fechaHora ? formatFechaHora(sesion.fechaHora).fecha : '—'} · Hora: {sesion.fechaHora ? formatFechaHora(sesion.fechaHora).hora : '—'}{sesion.duracionMinutos ? ' · Duración: '+sesion.duracionMinutos+' min' : ''}</span>
    <span>Editor: {editor ?? 'Sin asignar aún'} · Estado: {sesion.realizada ? 'Realizada' : 'Programada'}</span>
-   {!sesion.realizada&&editable&&<button type="button" className="pg-secondary" aria-label={'Editar reunión '+sesion.numero} onClick={()=>{setFechaHora(fechaHoraCaracasInput(sesion.fechaHora));setDuracion(String(sesion.duracionMinutos??90));guardar.reset();setEditando(true);}}>Editar fecha y hora</button>}
+   {!sesion.realizada&&editable&&<div className="pg-wizard-actions">
+    <button type="button" className="pg-secondary" disabled={borrar.isPending} aria-label={sesion.tipo==='estructura'?'Editar reunión de estructura':'Editar reunión '+sesion.numero} onClick={()=>{setFechaHora(fechaHoraCaracasInput(sesion.fechaHora));setDuracion(String(sesion.duracionMinutos??90));guardar.reset();setEditando(true);}}>Editar fecha y hora</button>
+    <button type="button" className="pg-secondary" disabled={!canDelete||borrar.isPending} title={!canDelete?'Debe quedar al menos una sesión de capítulos':undefined} aria-label={sesion.tipo==='estructura'?'Borrar reunión de estructura':'Borrar sesión '+sesion.numero} onClick={()=>borrar.mutate()}>{borrar.isPending?'Borrando…':'Borrar sesión'}</button>
+   </div>}
   </>}
+  {borrar.error&&<p role="alert">{borrar.error.message}</p>}
  </li>;
 }
 export function WizardCronograma({ id, data, onContinue,readOnly=false,notice }: { id: string; data: ProjectCommandCenter; onContinue: () => void;readOnly?:boolean;notice?:string|null }) {
@@ -216,11 +231,17 @@ export function WizardCronograma({ id, data, onContinue,readOnly=false,notice }:
  const edicion = data.guide?.paths.find(p => p.id === 'edicion');
  const editor = edicion?.assignee ?? null;
  const [filas, setFilas] = useState<{ fechaHora: string; duracion: string }[]>([{ fechaHora: '', duracion: '90' }]);
+ const [agregarEstructura,setAgregarEstructura]=useState(false);
+ const [estructura,setEstructura]=useState({fechaHora:'',duracion:'60'});
  const programar = useMutation({
-  mutationFn: () => apiFetch('/proyectos/'+id+'/extraccion', { method: 'POST', body: JSON.stringify({ sesiones: filas.filter(f => f.fechaHora).map(f => ({ fechaHora: new Date(f.fechaHora+'-04:00').toISOString(), duracionMinutos: Number(f.duracion) })) }) }),
-  onSuccess: async () => { setFilas([{ fechaHora: '', duracion: '90' }]); invalidarOperacion(cache, id); void cache.invalidateQueries({ queryKey: ['proyecto', id] }); await cache.invalidateQueries({ queryKey: ['extraccion', id] }); },
+  mutationFn: () => apiFetch('/proyectos/'+id+'/extraccion', { method: 'POST', body: JSON.stringify({ sesiones: filas.filter(f => f.fechaHora).map(f => ({ fechaHora: new Date(f.fechaHora+'-04:00').toISOString(), duracionMinutos: Number(f.duracion) })), ...(agregarEstructura?{reunionEstructura:{fechaHora:new Date(estructura.fechaHora+'-04:00').toISOString(),duracionMinutos:Number(estructura.duracion)}}:{}) }) }),
+  onSuccess: async () => { setFilas([{ fechaHora: '', duracion: '90' }]); setAgregarEstructura(false); setEstructura({fechaHora:'',duracion:'60'}); invalidarOperacion(cache, id); void cache.invalidateQueries({ queryKey: ['proyecto', id] }); await cache.invalidateQueries({ queryKey: ['extraccion', id] }); },
  });
  const sesiones = query.data?.reuniones ?? [];
+ const tieneEstructura=sesiones.some(s=>s.tipo==='estructura');
+ const cantidadCapitulos=sesiones.filter(s=>s.tipo!=='estructura').length;
+ const siguienteCapitulo=sesiones.filter(s=>s.tipo!=='estructura').reduce((max,s)=>Math.max(max,s.numero),0)+1;
+ const hayCambios=filas.some(f=>f.fechaHora)||agregarEstructura;
  return <div className="pg-wizard">
   <div className="pg-wizard-card pg-wizard-card-wide">
    <p className="pg-eyebrow">Sesiones de extracción</p>
@@ -229,36 +250,44 @@ export function WizardCronograma({ id, data, onContinue,readOnly=false,notice }:
    {notice&&<p className="pg-warning">{notice}</p>}
    {query.isPending&&<p role="status">Cargando sesiones…</p>}
    {query.error&&<p role="alert">{query.error.message}</p>}
-   {sesiones.length > 0 && <ul className="pg-schedule-list">{sesiones.map(s => <ScheduledExtractionSession key={s.id} id={id} sesion={s} editor={editor} editable={!readOnly}/>)}</ul>}
+   {sesiones.length > 0 && <ul className="pg-schedule-list">{sesiones.map(s => <ScheduledExtractionSession key={s.id} id={id} sesion={s} editor={editor} editable={!readOnly} canDelete={s.tipo==='estructura'||cantidadCapitulos>1}/>)}</ul>}
+   {!readOnly&&<p>Debe quedar al menos una sesión de capítulos. La reunión de estructura es opcional.</p>}
    {!readOnly&&query.data&&<form className="pg-schedule-form" onSubmit={e=>{e.preventDefault();programar.mutate();}}>
+   {!tieneEstructura&&<section className="pg-structure-meeting" aria-labelledby={'estructura-heading-'+id}>
+    <h3 id={'estructura-heading-'+id}>¿Quieres agregar una reunión de estructura?</h3>
+    <p>Si el Autor necesita ayuda para organizar su libro, programa una reunión extra con el Editor para definir la estructura. Luego puedes programar las reuniones de los capítulos.</p>
+    <label className="pg-structure-choice"><input type="checkbox" checked={agregarEstructura} disabled={programar.isPending} onChange={e=>setAgregarEstructura(e.target.checked)}/>Sí, agregar una reunión de estructura</label>
+    {agregarEstructura&&<div className="pg-upload-slot">
+     <label>Fecha y hora de estructura · Caracas<input type="datetime-local" required disabled={programar.isPending} value={estructura.fechaHora} onChange={e=>setEstructura(v=>({...v,fechaHora:e.target.value}))}/></label>
+     <label>Duración de estructura (minutos)<input type="number" required min="1" max="600" disabled={programar.isPending} value={estructura.duracion} onChange={e=>setEstructura(v=>({...v,duracion:e.target.value}))}/></label>
+    </div>}
+   </section>}
    <div className="pg-upload-list">{filas.map((f, i) => <div key={i} className="pg-upload-slot">
-    <p className="pg-upload-label">Sesión {sesiones.length+i+1}</p>
-    <label>Fecha y hora · Caracas<input type="datetime-local" disabled={programar.isPending} value={f.fechaHora} onChange={e=>setFilas(v=>v.map((x,j)=>j===i?{...x,fechaHora:e.target.value}:x))}/></label>
+    <p className="pg-upload-label">Sesión {siguienteCapitulo+i}</p>
+    <label>Fecha y hora · Caracas<input type="datetime-local" required={cantidadCapitulos===0&&i===0} disabled={programar.isPending} value={f.fechaHora} onChange={e=>setFilas(v=>v.map((x,j)=>j===i?{...x,fechaHora:e.target.value}:x))}/></label>
     <label>Duración (minutos)<input type="number" required min="1" max="600" disabled={programar.isPending} value={f.duracion} onChange={e=>setFilas(v=>v.map((x,j)=>j===i?{...x,duracion:e.target.value}:x))}/></label>
     {filas.length>1&&<button type="button" className="pg-secondary" disabled={programar.isPending} onClick={()=>setFilas(v=>v.filter((_,j)=>j!==i))}>Quitar sesión sin guardar</button>}
    </div>)}</div>
    <div className="pg-wizard-actions">
     <button type="button" className="pg-secondary" disabled={programar.isPending||filas.length>=10} onClick={()=>setFilas(v=>[...v,{fechaHora:'',duracion:'90'}])}>Añadir otra sesión</button>
-    <button type="submit" className="pg-primary" disabled={programar.isPending || !filas.some(f=>f.fechaHora)}>{programar.isPending ? 'Guardando…' : 'Programar sesiones'}</button>
+    <button type="submit" className="pg-primary" disabled={programar.isPending || !hayCambios || agregarEstructura&&!estructura.fechaHora || cantidadCapitulos===0&&!filas.some(f=>f.fechaHora)}>{programar.isPending ? 'Guardando…' : 'Programar sesiones'}</button>
    </div>
    </form>}
    {programar.error && <p role="alert">{programar.error.message}</p>}
-   {!readOnly&&filas.some(f=>f.fechaHora)&&sesiones.length>0&&<p role="status">Guarda las nuevas sesiones antes de continuar.</p>}
-   {sesiones.length > 0 && <button type="button" className="pg-primary pg-wizard-cta pg-wizard-done" disabled={programar.isPending||!readOnly&&filas.some(f=>f.fechaHora)} onClick={onContinue}>Continuar →</button>}
+   {!readOnly&&hayCambios&&sesiones.length>0&&<p role="status">Guarda las nuevas sesiones antes de continuar.</p>}
+   {sesiones.length > 0 && <button type="button" className="pg-primary pg-wizard-cta pg-wizard-done" disabled={cantidadCapitulos===0||programar.isPending||!readOnly&&hayCambios} onClick={onContinue}>Continuar →</button>}
   </div>
  </div>;
 }
 export function WizardSolicitarEditor({id,data,onContinue,onBack}:{id:string;data:ProjectCommandCenter;onContinue:()=>void;onBack:()=>void}) {
  return <EditorAssignment id={id} data={data} onContinue={onContinue} onBack={onBack}/>;
 }
-function PreparacionWizard({ id, data, title, onContinue }: { id: string; data: ProjectCommandCenter; title: string; onContinue: () => void }) {
+export function PreparacionWizard({ id, data, title, onContinue }: { id: string; data: ProjectCommandCenter; title: string; onContinue: () => void }) {
  const cache=useQueryClient();
  const ws=data.preparacion.workspace;
- const ready=ws?.status==='READY'&&!ws.contextChanged;
  const requested=!!ws&&ws.status!=='NOT_CONFIGURED';
- const [started,setStarted]=useState(!!data.preparacion.recibidoEn||!!data.preparacion.primerContactoEn||requested);
+ const [started,setStarted]=useState(!!data.preparacion.recibidoEn||!!data.preparacion.primerContactoEn);
  const start=useMutation({mutationFn:()=>apiFetch('/proyectos/'+id+'/preparacion-inicial',{method:'PATCH',body:JSON.stringify({recibidoEn:new Date().toISOString()})}),onSuccess:()=>{setStarted(true);invalidarOperacion(cache,id);}});
- if(ready)return <WizardCarpetas id={id} initialRequested onContinue={onContinue}/>;
  if(!started)return <div className="pg-wizard"><div className="pg-wizard-card"><p className="pg-eyebrow">Nuevo proyecto</p><h2>Bienvenido al proyecto {title}</h2><p>Prepara las carpetas del proyecto. El primer contacto, los cronogramas y los documentos tienen sus propios procesos en el recorrido.</p><button type="button" className="pg-primary pg-wizard-cta" disabled={start.isPending} onClick={()=>start.mutate()}>{start.isPending?'Comenzando…':'Comencemos →'}</button>{start.error&&<p role="alert">{start.error.message}</p>}</div></div>;
  return <WizardCarpetas id={id} initialRequested={requested} onContinue={onContinue}/>;
 }
@@ -274,7 +303,7 @@ function PreparationTaskDetail({id,data,path,onBack,onContinue}:{id:string;data:
   {label:'Sesiones guardadas',complete:path.state==='Completado'},
  ]:[{label:'Documentos',complete:path.state==='Completado'},{label:'Archivos guardados',complete:path.state==='Completado'}];
  const current=Math.max(0,steps.findIndex(s=>!s.complete));
- const frame=(children:ReactNode)=><section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={guideStageCopy(path.id,path.label)} onBack={onBack} steps={steps} current={steps.every(s=>s.complete)?steps.length-1:current}>{children}</GuideStepLayout></section>;
+ const frame=(children:ReactNode)=><section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={guideStageCopy(path.id,path.label)} context={guideStageContext(path,data.guide!.mode)} onBack={onBack} steps={steps} current={steps.every(s=>s.complete)?steps.length-1:current}>{children}</GuideStepLayout></section>;
  if(path.preparationTask==='extraction_schedule')return frame(<>
   <WizardCronograma id={id} data={data} onContinue={onContinue} readOnly={readOnly} notice={readOnly?path.editWarning:null}/>
  </>);
@@ -296,32 +325,24 @@ function PathDetail({ id, data, path, onSelect,onContinue }: { id: string; data:
  const cache = useQueryClient(), [past,setPast] = useState<string | null>(null);
  // Conserva la confirmación al llegar la asignación; avanzar exige el clic real.
  const [assignmentFlow,setAssignmentFlow]=useState(()=>path.id==='edicion'&&!path.requirements.some(r=>r.id==='editor'&&r.satisfied));
- const [wizardDone] = useState(() => {
-  const ws = data.preparacion.workspace;
-  const carpetasListas = !!ws && ws.status === 'READY' && !ws.contextChanged;
-  const contactoListo = !!data.preparacion.primerContactoEn;
-  const documentosListos = path.steps.find(s=>s.id==='documentos')?.completed ?? true;
-  const cronogramaListo = path.steps.find(s=>s.id==='reuniones_extraccion')?.completed ?? true;
-  const editorListo = path.steps.find(s=>s.id==='editor_extraccion')?.completed ?? true;
-  return carpetasListas && contactoListo && documentosListos && cronogramaListo && editorListo;
- });
  const guide = data.guide!;
  const refresh = () => { invalidarOperacion(cache,id); void cache.invalidateQueries({ queryKey: ['proyecto',id] }); void cache.invalidateQueries({ queryKey: ['solicitudes'] }); };
  const request = useMutation({ mutationFn: () => apiFetch('/proyectos/'+id+'/solicitar-editor',{method:'POST'}), onSuccess: refresh });
  const creativeRequest=useMutation({mutationFn:()=>solicitarDireccionCreativa(id),onSuccess:refresh});
- const next = useMutation({ mutationFn: () => apiFetch<{nextProcess:string}>('/proyectos/'+id+'/workflow/continue',{method:'POST',body:JSON.stringify({path:path.id})}), onSuccess: result=>{refresh();onSelect(result.nextProcess);} });
+ const next = useMutation({ mutationFn: () => apiFetch<{nextProcess:string|null}>('/proyectos/'+id+'/workflow/continue',{method:'POST',body:JSON.stringify({path:path.id})}), onSuccess: result=>{refresh();onSelect(result.nextProcess??undefined);} });
  const selectedStep = path.steps.find(s=>s.id===past) ?? path.steps.find(s=>!s.completed) ?? path.steps.at(-1)!;
  const editorExtraccionPendiente = path.id==='preparacion_inicial' && path.steps.some(s=>s.requirements.some(r=>r.id==='extraction-editor'&&!r.satisfied));
  const currentProcess = data.procesos.find(p=>p.tipo===path.id) ?? {tipo:path.id,nombre:path.label,estado:path.state,detalle:path.instruction,trabajos:[]};
  if(path.preparationTask)return <PreparationTaskDetail id={id} data={data} path={path} onBack={()=>onSelect()} onContinue={onContinue}/>;
  if(path.id==='edicion'&&guide.editable&&assignmentFlow)return <section className="pg-detail pg-assignment-detail" aria-label={path.label}><EditorAssignment id={id} data={data} onBack={()=>onSelect()} backLabel="Volver al recorrido" onContinue={()=>setAssignmentFlow(false)}/></section>;
- if (path.id==='preparacion_inicial' && guide.editable && !path.historicalReadOnly && (path.state!=='Completado'||path.steps.some(s=>s.id==='editor_extraccion')) && !wizardDone)
-  return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={guideStageCopy(path.id,path.label)} onBack={()=>onSelect()} steps={[{label:'Bienvenida',complete:!!data.preparacion.recibidoEn},{label:'Carpetas',complete:data.preparacion.workspace?.status==='READY'}]} current={data.preparacion.recibidoEn?1:0}>
-     <PreparacionWizard id={id} data={data} title={data.ficha.project.title} onContinue={onContinue}/>
+ if(path.id==='edicion'&&path.editorialTracking)return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={guideStageCopy('edicion')} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()}><EditorialTrackingPanel tracking={path.editorialTracking} canContinue={path.canContinue} busy={next.isPending} onContinue={()=>next.mutate()}/>{next.error&&<p role="alert">{next.error.message}</p>}</GuideStepLayout></section>;
+ if (path.id==='preparacion_inicial')
+  return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={guideStageCopy(path.id,path.label)} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()} steps={[{label:'Bienvenida',complete:!!data.preparacion.recibidoEn},{label:'Carpetas',complete:data.preparacion.workspace?.status==='READY'}]} current={data.preparacion.recibidoEn?1:0}>
+     {path.state==='Completado'||!guide.editable||path.historicalReadOnly?<div className="pg-wizard"><div className="pg-wizard-card"><h2>{path.state==='Completado'?'Bienvenida completada':path.currentStep}</h2><p>{path.instruction}</p><ProjectWorkspaceCard id={id} editable={false} initial={data.preparacion.workspace}/>{path.state==='Completado'&&<button type="button" className="pg-primary" onClick={onContinue}>Continuar →</button>}</div></div>:<PreparacionWizard id={id} data={data} title={data.ficha.project.title} onContinue={onContinue}/>}
   </GuideStepLayout></section>;
  const journey=path.steps.map(step=>({id:step.id,label:step.label,complete:step.completed}));
  const activeStep=past?path.steps.findIndex(s=>s.id===past):path.steps.findIndex(s=>!s.completed);
- return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={guideStageCopy(path.id,path.label)} onBack={()=>onSelect()} steps={journey} current={activeStep<0?journey.length-1:activeStep}>
+ return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={{...guideStageCopy(path.id,path.label),tip:guideActionTip(path)??guideStageCopy(path.id,path.label).tip}} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()} steps={journey} current={activeStep<0?journey.length-1:activeStep}>
   <p className="pg-eyebrow">{guide.mode==='supervise' ? 'Supervisión del proceso' : 'Estás aquí'} · {path.label}</p>
   <h2>{past ? selectedStep.label : path.currentStep}</h2><span className={'pg-state pg-'+(path.waitingFor?'waiting':path.state==='Completado'?'done':'active')}>{path.waitingFor ? `Esperando a ${path.waitingFor}` : path.state}</span>
   <p>{path.instruction}</p>
@@ -338,7 +359,8 @@ function PathDetail({ id, data, path, onSelect,onContinue }: { id: string; data:
    : <PreparationStep key={selectedStep.id} id={id} data={data} step={selectedStep}/>)}
   {path.id!=='preparacion_inicial' && path.action?.kind==='request_editor' && !path.waitingFor && <button className="pg-primary" disabled={request.isPending} onClick={()=>request.mutate()}>{path.action.label}</button>}
   {path.action?.kind==='creative_request' && path.canOperate && <button className="pg-primary" disabled={creativeRequest.isPending} onClick={()=>creativeRequest.mutate()}>{path.action.label}</button>}
-  {path.action?.kind.startsWith('correction_')&&path.canOperate&&<CorrectionGuideStep key={path.action.kind+path.action.targetId} id={id} action={path.action}/>}
+  {path.id==='correccion'&&path.correctionExternal&&<CorrectionContractPanel projectId={id} editable={guide.editable}/>}
+  {!path.correctionExternal&&path.action?.kind.startsWith('correction_')&&path.canOperate&&<CorrectionGuideStep key={path.action.kind+path.action.targetId} id={id} action={path.action}/>}
   {path.action?.kind==='decision_response'&&path.canOperate&&<DecisionResponse id={path.action.targetId!} onSaved={refresh}/>}
   {guide.mode==='supervise'&&guide.supervisionActions?.filter(a=>a.processId===path.id&&a.kind==='decision').map(a=><p key={a.id} className="pg-warning"><Link to={a.href}>{a.label} · Revisar decisión →</Link></p>)}
   {(path.id==='direccion_creativa'||path.id==='edicion'&&!path.waitingFor&&path.action?.kind==='native') && <EditorialTitles key={data.datosEditoriales.titulo+'|'+data.datosEditoriales.subtitulo} id={id} data={data}/>}
@@ -347,9 +369,11 @@ function PathDetail({ id, data, path, onSelect,onContinue }: { id: string; data:
   {path.canOperate && path.action?.kind==='native' && path.id!=='preparacion_inicial' && <div className="pg-native"><CommandCenterProceso id={id} tipo={path.id} especialista={guide.editable && !path.historicalReadOnly} rrpp={false} data={data} proceso={currentProcess}/></div>}
   {path.state==='Completado'&&path.id!=='preparacion_inicial'&&<details className="pg-native"><summary>Consultar registro de este proceso</summary><CommandCenterProceso id={id} tipo={path.id} especialista={false} rrpp={false} data={data} proceso={currentProcess}/></details>}
   {guide.editable && ['edicion','direccion_creativa','diseno','calidad'].includes(path.id) && <details className="pg-native"><summary>Documentos y aprobaciones del Autor</summary><AuthorWorkflowPanel projectId={id}/></details>}
+  {guide.editable && ['direccion_creativa','diseno'].includes(path.id) && <ProjectBookCover id={id}/>}
   {path.id==='preparacion_inicial' && path.historicalReadOnly && <details><summary>Consultar preparación registrada</summary><Requirements items={path.steps.flatMap(s=>s.requirements)}/><p>Los documentos y fechas originales permanecen disponibles en Información del proyecto.</p></details>}
   {path.steps.length>1 && <nav className="pg-step-history" aria-label="Pasos anteriores">{path.steps.map(s=><button key={s.id} disabled={!s.completed && s.id!==selectedStep.id} onClick={()=>setPast(s.id)}>{s.completed?'✓':'○'} {s.label}</button>)}{past && <button onClick={()=>setPast(null)}>Volver al paso actual</button>}</nav>}
-  {guide.editable && !editorExtraccionPendiente && (path.state==='Completado'||path.waitingFor) && <button className="pg-secondary" disabled={!path.canContinue || next.isPending} onClick={()=>next.mutate()}>Continuar</button>}
+  <div className="cc-parallel-actions">{guide.editable && !editorExtraccionPendiente && (path.state==='Completado'||path.waitingFor||['correccion','direccion_creativa'].includes(path.id)) && <button className="pg-secondary" disabled={!path.canContinue || next.isPending} onClick={()=>next.mutate()}>Continuar</button>}
+  {['correccion','direccion_creativa'].includes(path.id)&&guide.paths.some(p=>p.id===(path.id==='correccion'?'direccion_creativa':'correccion')&&p.state!=='No aplica')&&<button type="button" className="pg-secondary" onClick={()=>onSelect(path.id==='correccion'?'direccion_creativa':'correccion')}>{path.id==='correccion'?'Ir a proceso de Reunión creativa':'Ir a proceso de Corrección'} →</button>}</div>
   {(request.error || next.error || creativeRequest.error) && <p role="alert">{request.error?.message ?? next.error?.message ?? creativeRequest.error?.message}</p>}
  </GuideStepLayout></section>;
 }
@@ -357,7 +381,7 @@ function FinalPackage({ id, data }: { id: string; data: ProjectCommandCenter }) 
  const gate = data.guide!.finalPackage, cache = useQueryClient();
  const mutation = useMutation({ mutationFn: (release: boolean) => apiFetch('/fichas-trazabilidad/'+id+'/documental/diseno', { method: 'PATCH', body: JSON.stringify({datos:release ? {paqueteFinalEntrega:new Date().toISOString().slice(0,10)} : {paqueteFinalCargado:true}}) }), onSuccess: ()=>{invalidarOperacion(cache,id);void cache.invalidateQueries({queryKey:['proyecto',id]});} });
  const steps=[{label:'Entregables',complete:gate.requirements.length>0&&gate.requirements.every(r=>r.satisfied)},{label:'Paquete preparado',complete:gate.prepared},{label:'Solvencia',complete:gate.financialSatisfied}];
- return <div className="guide-package-frame"><GuideStepLayout stage={guideStageCopy('paquete_final')} steps={steps} current={steps.every(s=>s.complete)?steps.length-1:Math.max(0,steps.findIndex(s=>!s.complete))}><section className="pg-convergence"><h2>Paquete Final</h2><strong>{gate.prepared ? 'Paquete Final listo' : gate.canPrepare ? 'Paquete Final disponible' : 'Paquete Final bloqueado'}</strong><Requirements items={gate.requirements}/><p className={!gate.financialSatisfied?'pg-warning':''}>{gate.financialMessage}</p>{data.guide!.editable && <><button className="pg-primary" disabled={!gate.canPrepare || gate.prepared || mutation.isPending} onClick={()=>mutation.mutate(false)}>Registrar paquete preparado</button><button className="pg-secondary" disabled={!gate.canRelease || mutation.isPending} onClick={()=>mutation.mutate(true)}>Liberar paquete</button></>}{mutation.error && <p role="alert">{mutation.error.message}</p>}</section></GuideStepLayout></div>;
+ return <div className="guide-package-frame"><GuideStepLayout stage={guideStageCopy('paquete_final')} context={finalPackageContext(gate)} steps={steps} current={steps.every(s=>s.complete)?steps.length-1:Math.max(0,steps.findIndex(s=>!s.complete))}><section className="pg-convergence"><h2>Paquete Final</h2><strong>{gate.prepared ? 'Paquete Final listo' : gate.canPrepare ? 'Paquete Final disponible' : 'Paquete Final bloqueado'}</strong><Requirements items={gate.requirements}/><p className={!gate.financialSatisfied?'pg-warning':''}>{gate.financialMessage}</p>{data.guide!.editable && <><button className="pg-primary" disabled={!gate.canPrepare || gate.prepared || mutation.isPending} onClick={()=>mutation.mutate(false)}>Registrar paquete preparado</button><button className="pg-secondary" disabled={!gate.canRelease || mutation.isPending} onClick={()=>mutation.mutate(true)}>Liberar paquete</button></>}{mutation.error && <p role="alert">{mutation.error.message}</p>}</section></GuideStepLayout></div>;
 }
 export function ProjectGuide({ id, data }: { id: string; data: ProjectCommandCenter }) {
  const [params,setParams] = useSearchParams(), guide=data.guide!;

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { CATEGORIAS_STAND_BY, ESTADOS_PROYECTO } from '../db/schema/index.js';
 import { listarRiesgoProyectosActivos, obtenerProyectoConRiesgo } from '../helpers/alertas.js';
 import { listarCorreccionesDeProyecto, solicitarCorreccion } from '../helpers/correcciones.js';
-import { listarReunionesExtraccion, programarSesionesExtraccion, programarSesionesExtraccionSchema, editarSesionExtraccion, editarSesionExtraccionSchema, marcarSesionExtraccionCompletada, registrarMeetSesion, registrarMeetSesionSchema, registrarVideoSesion, registrarVideoSesionSchema, subirNotasSesion, subirNotasSesionSchema, editorSolicitaCambioSesion, editorRespondeCambioSesion, solicitarCambioSesionSchema, responderCambioSesionSchema, listarSolicitudesCambioSesion } from '../helpers/extraccion.js';
+import { listarReunionesExtraccion, eliminarSesionExtraccion, programarSesionesExtraccion, programarSesionesExtraccionSchema, editarSesionExtraccion, editarSesionExtraccionSchema, marcarSesionExtraccionCompletada, registrarMeetSesion, registrarMeetSesionSchema, registrarVideoSesion, registrarVideoSesionSchema, subirNotasSesion, subirNotasSesionSchema, editorSolicitaCambioSesion, editorRespondeCambioSesion, solicitarCambioSesionSchema, responderCambioSesionSchema, listarSolicitudesCambioSesion } from '../helpers/extraccion.js';
 import { ErrorFichaViva } from '../helpers/fichaViva.js';
 import { listarDireccionesCreativasDeProyecto, solicitarDireccionCreativa } from '../helpers/direccionCreativa.js';
 import { ALCANCES_CORRECCION } from '../helpers/correccionSla.js';
@@ -37,6 +37,10 @@ import {
 } from '../helpers/proyectos.js';
 import { parseOrReply } from '../helpers/validate.js';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
+import {subirVideoSesion} from '../helpers/extraccion.js';
+import {AuthorPortalError} from '../helpers/authorPortal.js';
+import {DriveIntegrationError} from '../modules/integrations/google-drive/errors.js';
+import type {Readable} from 'node:stream';
 import { montoDineroSchema, monedaDineroSchema } from '../helpers/validacionDinero.js';
 
 const idParamSchema = z.object({ id: z.string().uuid() });
@@ -547,10 +551,31 @@ export async function proyectosRoutes(app: FastifyInstance) {
     catch (e) { if (e instanceof ErrorFichaViva) return reply.code(e.status).send({error:e.message}); throw e; }
   });
 
+  app.delete('/:id/extraccion/:reunionId', { preHandler: [requireAuth, requireRole('especialista')] }, async (request, reply) => {
+    const params = parseOrReply(z.object({id:z.string().uuid(),reunionId:z.string().uuid()}), request.params, reply);
+    if (!params || !request.user) return;
+    try { return reply.send(await eliminarSesionExtraccion(params.id,params.reunionId,request.user)); }
+    catch (e) { if (e instanceof ErrorFichaViva) return reply.code(e.status).send({error:e.message}); throw e; }
+  });
+
   // Las sesiones de extracción, desde acá en adelante, son del Editor: él
   // conduce la entrevista, él marca cuándo se realizó, él sube lo que
   // produjo y él negocia un cambio de horario con el Autor.
   const reunionParams = z.object({ id: z.string().uuid(), reunionId: z.string().uuid() });
+  const extractionError=(e:unknown,reply:import('fastify').FastifyReply)=>{
+    if(e instanceof ErrorFichaViva||e instanceof AuthorPortalError)return reply.code(e.status).send({error:e.message});
+    if(e instanceof DriveIntegrationError)return reply.code(e.statusCode).send({error:e.message});
+    throw e;
+  };
+  await app.register(async binary=>{
+    binary.addContentTypeParser('application/octet-stream',(_req,payload,done)=>done(null,payload));
+    binary.post('/:id/extraccion/:reunionId/video-archivo',{preHandler:[requireAuth,requireRole('editor')],bodyLimit:200*1024**2},async(req,reply)=>{
+      const p=parseOrReply(reunionParams,req.params,reply),q=parseOrReply(z.object({name:z.string().min(1).max(250),mime:z.string().max(80)}).strict(),req.query,reply);
+      if(!p||!q||!req.user)return;
+      if(req.headers['content-type']?.split(';')[0]!=='application/octet-stream')return reply.code(415).send({error:'Envía un archivo de video'});
+      try{return {reunion:await subirVideoSesion(p.id,p.reunionId,req.body as Readable,q.name,q.mime,req.user)};}catch(e){return extractionError(e,reply);}
+    });
+  });
   app.post('/:id/extraccion/:reunionId/completada', { preHandler: [requireAuth, requireRole('editor')] }, async (request, reply) => {
     const params = parseOrReply(reunionParams, request.params, reply);
     if (!params || !request.user) return;
@@ -569,14 +594,14 @@ export async function proyectosRoutes(app: FastifyInstance) {
     const body = parseOrReply(registrarVideoSesionSchema, request.body, reply);
     if (!params || !body || !request.user) return;
     try { return reply.send({ reunion: await registrarVideoSesion(params.id, params.reunionId, body, request.user) }); }
-    catch (e) { if (e instanceof ErrorFichaViva) return reply.code(e.status).send({ error: e.message }); throw e; }
+    catch (e) { return extractionError(e,reply); }
   });
   app.post('/:id/extraccion/:reunionId/notas', { preHandler: [requireAuth, requireRole('editor')], bodyLimit: 28_100_000 }, async (request, reply) => {
     const params = parseOrReply(reunionParams, request.params, reply);
     const body = parseOrReply(subirNotasSesionSchema, request.body, reply);
     if (!params || !body || !request.user) return;
     try { return reply.send({ reunion: await subirNotasSesion(params.id, params.reunionId, body, request.user) }); }
-    catch (e) { if (e instanceof ErrorFichaViva) return reply.code(e.status).send({ error: e.message }); throw e; }
+    catch (e) { return extractionError(e,reply); }
   });
   app.post('/:id/extraccion/:reunionId/cambio', { preHandler: [requireAuth, requireRole('editor')] }, async (request, reply) => {
     const params = parseOrReply(reunionParams, request.params, reply);

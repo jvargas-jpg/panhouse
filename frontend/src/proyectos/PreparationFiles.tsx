@@ -3,6 +3,7 @@ import type { PreparacionProyecto } from '../../../shared/operacionEspecialista'
 import { INITIAL_PREPARATION_DOCUMENTS, DOCUMENT_ACCEPT, VIDEO_ACCEPT, DOCUMENT_UPLOAD_LIMIT, VIDEO_UPLOAD_LIMIT, type PreparationDocumentCampo } from '../../../shared/preparationDocuments';
 import { apiFetch } from '../lib/api';
 import './preparationFiles.css';
+import {isOmittedFileUrl} from '../../../shared/developmentFiles';
 
 function FileIcon({video=false}:{video?:boolean}){
  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{video?<><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></>:<><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></>}</svg>;
@@ -18,7 +19,7 @@ export function PreparationFilesSummary({preparation,complete,notice,onContinue,
   <div className="initial-files-summary-toolbar"><span className="initial-files-summary-count">{count} de {INITIAL_PREPARATION_DOCUMENTS.length} archivos guardados</span>{preparation.workspace?.rootFolderUrl&&<a href={preparation.workspace.rootFolderUrl} target="_blank" rel="noopener noreferrer">Ver carpeta en Drive <span aria-hidden="true">↗</span></a>}</div>
   <ul className="initial-files-summary-grid" aria-label="Archivos del proyecto">{INITIAL_PREPARATION_DOCUMENTS.map(document=>{
    const url=preparation[document.field];
-   const content=<><span className={'initial-files-summary-file-icon'+(document.video?' is-video':'')}><FileIcon video={document.video}/></span><span className="initial-files-summary-file-text"><strong>{document.label}</strong><span>{url?'Guardado en el proyecto':'Pendiente de cargar'}</span></span><span className="initial-files-summary-open">{url?<>Abrir <span aria-hidden="true">↗</span></>:'Pendiente'}</span></>;
+   const content=<><span className={'initial-files-summary-file-icon'+(document.video?' is-video':'')}><FileIcon video={document.video}/></span><span className="initial-files-summary-file-text"><strong>{document.label}</strong><span>{isOmittedFileUrl(url)?'Omitido en desarrollo':url?'Guardado en el proyecto':'Pendiente de cargar'}</span></span><span className="initial-files-summary-open">{url?<>Abrir <span aria-hidden="true">↗</span></>:'Pendiente'}</span></>;
    return <li key={document.campo}>{url?<a className="initial-files-summary-file" href={url} target="_blank" rel="noopener noreferrer" aria-label={'Abrir '+document.label}>{content}</a>:<div className="initial-files-summary-file is-pending">{content}</div>}</li>;
   })}</ul>
   {notice&&<p className="pg-warning">{notice}</p>}
@@ -43,12 +44,14 @@ function FileSlot({id,document,url,enabled,onSaved,onBusy}:{id:string;document:t
   void run(()=>apiFetch<{url:string}>(`/proyectos/${id}/preparacion-inicial/documentos/${document.campo}/archivo?name=${encodeURIComponent(file.name)}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file}));
  };
  return <article className={'initial-file'+(currentUrl?' initial-file-done':'')} aria-label={document.label}>
-  <div className="initial-file-heading"><h3>{document.label}</h3><span className={'initial-file-status'+(currentUrl?' initial-file-status-done':'')}>{currentUrl?'✓ Guardado':'Pendiente'}</span></div>
-  {currentUrl?<a className="initial-file-link" href={currentUrl} target="_blank" rel="noopener noreferrer">Abrir archivo en la carpeta del proyecto ↗</a>:<>
+  <div className="initial-file-heading"><h3>{document.label}</h3><span className={'initial-file-status'+(currentUrl?' initial-file-status-done':'')}>{isOmittedFileUrl(currentUrl)?'✓ Omitido · desarrollo':currentUrl?'✓ Guardado':'Pendiente'}</span></div>
+  {currentUrl&&!isOmittedFileUrl(currentUrl)?<a className="initial-file-link" href={currentUrl} target="_blank" rel="noopener noreferrer">Abrir archivo en la carpeta del proyecto ↗</a>:<>
    <div className="initial-file-methods" role="group" aria-label={'Cómo cargar '+document.label}>
     <button type="button" aria-pressed={mode==='file'} disabled={!enabled||busy} onClick={()=>setMode('file')}>Subir archivo</button>
     <button type="button" aria-pressed={mode==='drive'} disabled={!enabled||busy} onClick={()=>setMode('drive')}>Enlace de Drive</button>
+    {import.meta.env.DEV&&<button type="button" disabled={!enabled||busy} onClick={()=>{void run(()=>apiFetch<{url:string}>(`/proyectos/${id}/preparacion-inicial/documentos/${document.campo}/omitir`,{method:'POST',body:'{}'}));}}>Archivo ya enviado · desarrollo</button>}
    </div>
+   {isOmittedFileUrl(currentUrl)&&<p role="status">Paso registrado sin subir archivos. Puedes cargar el archivo cuando quieras.</p>}
    {mode==='file'?<label className={'pg-dropzone initial-file-dropzone'+(dragging?' initial-file-dragging':'')+(!enabled||busy?' initial-file-disabled':'')}
     onDragOver={e=>{e.preventDefault();if(enabled)setDragging(true);}} onDragLeave={()=>setDragging(false)} onDrop={e=>{e.preventDefault();setDragging(false);receive(e.dataTransfer.files[0]);}}>
     <span>{busy?'Subiendo a la carpeta del proyecto…':'Arrastra el archivo aquí o'}</span><span className="pg-dropzone-button">Seleccionar archivo</span><small>{document.video?'MP4, WebM, MOV o MKV · Hasta 500 MB':'PDF, Word, Excel, ODT, RTF o TXT · Hasta 20 MB'}</small>

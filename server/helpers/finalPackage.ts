@@ -4,6 +4,7 @@ import { db } from '../db/client.js';
 import { decisiones, editorialDeliveries, capitulos, contratosCorreccion, correcciones, direccionesCreativas, disenos, disenoVersiones, fichaCalidadFases, fichaDisenoPropuestas, fichaDocumentalDatos, fichasTrazabilidad, fases, pasos, preparacionesProyecto, projectAssignments, projectDriveFolders, projectDriveWorkspaces, proyectos, reunionesExtraccion, servicios, servicioFases, solicitudesArea, users, workItems } from '../db/schema/index.js';
 import type { Tx } from './tx.js';
 import { approvalRequests, auditLogs, pausas, planningTimeSegments,planningPolicies } from '../db/schema/index.js';
+import {externalCorrectionContracts,editorialAssets,autores} from '../db/schema/index.js';
 import type { FinalPackageGate, GuideRequirement } from '../../shared/projectGuide.js';
 import { getProjectFinancialStatus } from './estadoFinanciero.js';
 
@@ -23,6 +24,8 @@ function factRows<T extends PgTable>(table: T, condition: SQL, order?: SQL) {
 export async function projectWorkflowFactsMany(ids: string[], client: typeof db | Tx = db) {
   if (!ids.length) return [];
   const projects = await client.select({ p: proyectos, serviceCode: servicios.codigo, service: servicios,
+    authorName:sql<string>`(select nombre from ${autores} where ${autores.id}=${proyectos.autorId})`,
+    editorialAssets:factRows(editorialAssets,sql`${editorialAssets.projectId}=${proyectos.id}`),
     traceability: factRows(fichasTrazabilidad, sql`${fichasTrazabilidad.proyectoId}=${proyectos.id}`),
     editorId: sql<string | null>`case when exists(select 1 from project_assignments a where a.proyecto_id=${proyectos.id} and a.tipo='editor' and a.work_item_id is null) then (select a.usuario_id from project_assignments a where a.proyecto_id=${proyectos.id} and a.tipo='editor' and a.work_item_id is null and a.finalizado_en is null order by a.asignado_en desc,a.id desc limit 1) else ${proyectos.editorId} end`,
     correction: factRows(correcciones, sql`${correcciones.proyectoId}=${proyectos.id}`, sql`${correcciones.createdAt} desc, ${correcciones.id} desc`),
@@ -40,6 +43,7 @@ export async function projectWorkflowFactsMany(ids: string[], client: typeof db 
     requests: factRows(solicitudesArea, sql`${solicitudesArea.proyectoId}=${proyectos.id}`, sql`${solicitudesArea.requestedAt} desc`),
     assignments: factRows(projectAssignments, sql`${projectAssignments.proyectoId}=${proyectos.id}`, sql`${projectAssignments.asignadoEn} desc, ${projectAssignments.id} desc`),
     participants: sql<{id:string;nombre:string}[]>`(select coalesce(jsonb_agg(jsonb_build_object('id',${users.id},'nombre',${users.nombre})),'[]'::jsonb) from ${users} where ${users.id} in (select usuario_id from ${projectAssignments} where ${projectAssignments.proyectoId}=${proyectos.id}))`,
+    externalCorrections:factRows(externalCorrectionContracts,sql`${externalCorrectionContracts.projectId}=${proyectos.id}`,sql`${externalCorrectionContracts.createdAt} desc`),
     contracts: factRows(contratosCorreccion, sql`${contratosCorreccion.correccionId} in (select id from ${correcciones} where ${correcciones.proyectoId}=${proyectos.id})`, sql`${contratosCorreccion.ronda} desc`),
     decisions: factRows(decisiones, sql`${decisiones.proyectoId}=${proyectos.id}`, sql`${decisiones.requestedAt}`),
     deliveries: factRows(editorialDeliveries, sql`${editorialDeliveries.projectId}=${proyectos.id}`, sql`${editorialDeliveries.submittedAt} desc`),
@@ -78,7 +82,8 @@ export function editorialPackageRequirements(f: WorkflowFacts): { requirements: 
   const applies = (type: string, folder: string) => codes.size ? codes.has(type) : folders.has(folder);
   if (applies('edicion', 'EDITING')) requirements.push(requirement('editing', 'Edición y feedback de tripa completados', f.p.fechaFeedbackTripa && !f.works.some(w => w.tipo === 'edicion' && ['pendiente','en_progreso','bloqueado'].includes(w.estado)), 'proyectos.fechaFeedbackTripa / work_items'));
   const correction = f.correction.find(c => c.alcance === 'tripa_completa');
-  if (applies('correccion', 'CORRECTION')) requirements.push(requirement('correction', 'Tripa corregida con Word e informe técnico', correction?.fechaEntrega && correction.controlCambiosUrl && correction.informeTecnicoUrl, 'correcciones'));
+  const externalCorrection=f.externalCorrections?.[0];
+  if (applies('correccion', 'CORRECTION')) requirements.push(requirement('correction', externalCorrection?'Tripa revisada y corregida entregadas':'Tripa corregida con Word e informe técnico', externalCorrection?externalCorrection.completedAt&&externalCorrection.files.reviewed&&externalCorrection.files.corrected:correction?.fechaEntrega && correction.controlCambiosUrl && correction.informeTecnicoUrl, 'correcciones'));
   if (applies('direccion_creativa', 'CREATIVE') || applies('diseno', 'DESIGN')) requirements.push(requirement('creative', 'Concepto creativo aprobado y recursos entregados', creativeReady(f), 'direcciones_creativas / ficha_diseno_propuestas'));
   const diagram = currentDesignVersion(f, 'diagramacion');
   const latest = diagram ? [diagram] : [];

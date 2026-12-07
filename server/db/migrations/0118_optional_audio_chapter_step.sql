@@ -1,0 +1,1 @@
+ALTER TABLE "proyectos" ADD COLUMN "audiocapitulos_continuado_en" timestamp with time zone;

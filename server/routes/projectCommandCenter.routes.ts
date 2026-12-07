@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import { ErrorFichaViva } from '../helpers/fichaViva.js';
 import { obtenerCommandCenter, registrarAvanceProyecto, guardarDatosEditoriales } from '../helpers/projectCommandCenter.js';
+import {nextGuideProcess} from '../../shared/projectGuideNavigation.js';
 
 const params = z.object({ proyectoId: z.string().uuid() });
 const avance = z.object({ texto: z.string().trim().min(10).max(2000) }).strict();
@@ -14,7 +15,7 @@ export async function projectCommandCenterRoutes(app: FastifyInstance) {
       const data = await obtenerCommandCenter(proyectoId, req.user!);
       const current = data.guide?.paths.find(p => p.id === path);
       if (!current?.canContinue) return reply.code(409).send({ error: 'Completa los requisitos o espera al responsable antes de continuar.', requirements: current?.requirements ?? [] });
-      return { nextProcess: data.guide!.paths.find(p => p.id !== path && p.canOperate)?.id ?? path, guide: data.guide };
+      return { nextProcess:nextGuideProcess(data.guide!.paths,path), guide: data.guide };
     } catch (e) { if (e instanceof ErrorFichaViva) return reply.code(e.status).send({ error: e.message }); if (e instanceof z.ZodError) return reply.code(400).send({ error: 'Paso inválido' }); throw e; }
   });
   const preHandler = [requireAuth, requireRole('especialista', 'jefe_area', 'rrpp')];

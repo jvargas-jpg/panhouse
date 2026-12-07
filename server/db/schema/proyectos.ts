@@ -31,6 +31,7 @@ export const proyectos = pgTable('proyectos', {
   // (no por capítulo individual): el proceso real es que jefe_edicion
   // reparte el proyecto completo a un editor.
   editorId: uuid('editor_id').references(() => users.id, { onDelete: 'set null' }),
+  audiocapitulosContinuadoEn: timestamp('audiocapitulos_continuado_en', { withTimezone: true }),
 
   // --- NUEVOS ROLES (Alineados a Matriz IA) ---
   correctorId: uuid('corrector_id').references(() => users.id, { onDelete: 'set null' }),

@@ -4,6 +4,7 @@ import type { OAuth2Client } from 'google-auth-library';
 import { DriveIntegrationError, safeDriveError } from './errors.js';
 import type { ProjectDriveStorageProvider, StorageItem } from './provider.js';
 import { downloadPublicVideo, VIDEO_TRANSFER_TIMEOUT } from './publicVideo.js';
+import {downloadPublicDriveFile} from './publicFile.js';
 
 export const FOLDER_MIME='application/vnd.google-apps.folder';
 export const SMOKE_PURPOSE='panhouse_connection_smoke_v1';
@@ -92,6 +93,7 @@ export class GoogleDriveAdapter implements ProjectDriveStorageProvider {
       return {name:metadata.name+(suffix&&!metadata.name.toLowerCase().endsWith(suffix)?suffix:''),mimeType:format?.mimeType??metadata.mimeType,size:format?undefined:metadata.size?Number(metadata.size):undefined,content:response.data};
     }catch(e){throw safeDriveError(e);}
   }
+  async downloadPublicFile(input:{fileId:string;resourceKey?:string}){return downloadPublicDriveFile(input.fileId,input.resourceKey);}
   async copyFile(input:{fileId:string;name:string;parentFolderId:string;resourceKey?:string}) {
     try {
       const r=await this.client.files.copy({fileId:input.fileId,supportsAllDrives:true,fields,requestBody:{name:input.name,parents:[input.parentFolderId]}},

@@ -1,7 +1,7 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/client.js';
-import { notificaciones, projectDriveFolders, projectDriveWorkspaces, proyectos, reunionesExtraccion, reunionExtraccionSolicitudes } from '../db/schema/index.js';
+import { editorialAssets, notificaciones, projectDriveFolders, projectDriveWorkspaces, proyectos, reunionesExtraccion, reunionExtraccionSolicitudes } from '../db/schema/index.js';
 import { verificarAccesoFichaViva, ErrorFichaViva } from './fichaViva.js';
 import { registrarEvento } from './auditLog.js';
 import { authorNotice, portalProject } from './authorPortal.js';
@@ -12,16 +12,23 @@ import { workspaceSummaries } from '../modules/project-workspaces/queries.js';
 import type { ActorFicha } from './intakeRrpp.js';
 import type { AuthenticatedUser } from './session.js';
 import type { Tx } from './tx.js';
+import {allowEarlyMeetingCompletion} from './meetingCompletionPolicy.js';
+import {editorialDriveUrl,readEditorialDriveSource} from './editorialFileSource.js';
+import {privateMediaStream,removePrivateMedia,savePrivateMedia} from './privateMedia.js';
+import type {Readable} from 'node:stream';
 
 const sesion = z.object({
   fechaHora: z.string().datetime({ offset: true }),
   duracionMinutos: z.number().int().min(1).max(600),
 });
-export const programarSesionesExtraccionSchema = z.object({ sesiones: z.array(sesion).min(1).max(10) }).strict();
+export const programarSesionesExtraccionSchema = z.object({
+  sesiones: z.array(sesion).max(10).optional(),
+  reunionEstructura: sesion.optional(),
+}).strict().refine(input => !!input.sesiones?.length || !!input.reunionEstructura, 'Programa al menos una reunión');
 export const editarSesionExtraccionSchema = sesion.partial().strict().refine(datos => Object.keys(datos).length > 0, 'Indica la fecha, hora o duración a cambiar');
 
 export async function listarReunionesExtraccion(proyectoId: string) {
-  return db.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId, proyectoId)).orderBy(asc(reunionesExtraccion.numero));
+  return db.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId, proyectoId)).orderBy(asc(sql`case when ${reunionesExtraccion.tipo}='estructura' then 0 else 1 end`), asc(reunionesExtraccion.numero));
 }
 
 export async function editarSesionExtraccion(proyectoId: string, reunionId: string, input: z.infer<typeof editarSesionExtraccionSchema>, actor: ActorFicha) {
@@ -42,6 +49,27 @@ export async function editarSesionExtraccion(proyectoId: string, reunionId: stri
   });
 }
 
+export async function eliminarSesionExtraccion(proyectoId: string, reunionId: string, actor: ActorFicha) {
+  if (actor.rol !== 'especialista') throw new ErrorFichaViva(403, 'El cronograma de extracción corresponde al Especialista asignado');
+  return db.transaction(async tx => {
+    const p = await verificarAccesoFichaViva(proyectoId, actor, tx);
+    if (['culminado', 'retirado'].includes(p.estado)) throw new ErrorFichaViva(409, 'El proyecto está cerrado');
+    // Comparte el bloqueo con programación y otras bajas: dos solicitudes
+    // simultáneas nunca pueden eliminar la última sesión de capítulos.
+    await tx.select({id:proyectos.id}).from(proyectos).where(eq(proyectos.id,proyectoId)).for('update');
+    const [reunion] = await tx.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id,reunionId),eq(reunionesExtraccion.proyectoId,proyectoId))).for('update');
+    if (!reunion) throw new ErrorFichaViva(404, 'Reunión no encontrada en este proyecto');
+    if (reunion.realizada || reunion.videoUrl || reunion.notasGeminiUrl) throw new ErrorFichaViva(409, 'Solo se pueden borrar sesiones pendientes sin material registrado');
+    if (reunion.tipo === 'capitulo') {
+      const capitulos = await tx.select({id:reunionesExtraccion.id}).from(reunionesExtraccion).where(and(eq(reunionesExtraccion.proyectoId,proyectoId),eq(reunionesExtraccion.tipo,'capitulo')));
+      if (capitulos.length <= 1) throw new ErrorFichaViva(409, 'Debe quedar al menos una sesión de capítulos. La reunión de estructura es opcional y no cuenta para este mínimo.');
+    }
+    await tx.delete(reunionesExtraccion).where(eq(reunionesExtraccion.id,reunionId));
+    await registrarEvento(tx, {actorId:actor.id,accion:'REUNION_EXTRACCION_ELIMINADA',entityType:'proyecto',entityId:proyectoId,proyectoId,detalles:{reunionId,tipo:reunion.tipo,numero:reunion.numero,fechaHora:reunion.fechaHora,duracionMinutos:reunion.duracionMinutos}});
+    return {ok:true};
+  });
+}
+
 // Programa N sesiones del cronograma de extracción en un solo envío — el
 // Autor da su disponibilidad y el Especialista la carga de una vez, sin
 // repetir el formulario por cada sesión. El Editor NO se registra aquí: se
@@ -51,9 +79,14 @@ export async function programarSesionesExtraccion(id: string, input: z.infer<typ
   return db.transaction(async tx => {
     const p = await verificarAccesoFichaViva(id, actor, tx);
     if (['culminado', 'retirado'].includes(p.estado)) throw new ErrorFichaViva(409, 'El proyecto está cerrado');
+    // Serializa la numeración y la reunión opcional por proyecto.
+    await tx.select({id:proyectos.id}).from(proyectos).where(eq(proyectos.id,id)).for('update');
     const existentes = await tx.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId, id));
-    let siguiente = existentes.reduce((max, r) => Math.max(max, r.numero), 0);
-    const filas = input.sesiones.map(s => ({ proyectoId: id, numero: ++siguiente, fechaHora: new Date(s.fechaHora), duracionMinutos: s.duracionMinutos, realizada: false }));
+    if (!existentes.some(r=>r.tipo==='capitulo') && !input.sesiones?.length) throw new ErrorFichaViva(409, 'Programa al menos una sesión de capítulos. La reunión de estructura es opcional.');
+    if (input.reunionEstructura && existentes.some(r => r.tipo === 'estructura')) throw new ErrorFichaViva(409, 'Ya hay una reunión de estructura. Puedes editar su fecha y hora.');
+    let siguiente = existentes.filter(r => r.tipo === 'capitulo').reduce((max, r) => Math.max(max, r.numero), 0);
+    const filas: (typeof reunionesExtraccion.$inferInsert)[] = (input.sesiones ?? []).map(s => ({ proyectoId: id, tipo: 'capitulo', numero: ++siguiente, fechaHora: new Date(s.fechaHora), duracionMinutos: s.duracionMinutos, realizada: false }));
+    if (input.reunionEstructura) filas.unshift({proyectoId:id, tipo:'estructura', numero:1, fechaHora:new Date(input.reunionEstructura.fechaHora), duracionMinutos:input.reunionEstructura.duracionMinutos, realizada:false});
     const rows = await tx.insert(reunionesExtraccion).values(filas).returning();
     await registrarEvento(tx, { actorId: actor.id, accion: 'REUNION_EXTRACCION_REGISTRADA', entityType: 'proyecto', entityId: id, proyectoId: id, detalles: { sesionesProgramadas: rows.length } });
     return rows;
@@ -70,9 +103,16 @@ export async function marcarSesionExtraccionCompletada(proyectoId: string, reuni
     const [reunion] = await tx.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id, reunionId), eq(reunionesExtraccion.proyectoId, proyectoId))).for('update');
     if (!reunion) throw new ErrorFichaViva(404, 'Sesión no encontrada en este proyecto');
     if (reunion.realizada) return reunion;
-    if (!reunion.fechaHora || reunion.fechaHora > new Date()) throw new ErrorFichaViva(400, 'No puedes marcar como realizada una sesión que todavía no ocurre');
+    if(reunion.tipo==='capitulo'){
+      const [estructura]=await tx.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.proyectoId,proyectoId),eq(reunionesExtraccion.tipo,'estructura')));
+      if(estructura){
+        const [propuesta]=await tx.select({id:editorialAssets.id}).from(editorialAssets).where(and(eq(editorialAssets.projectId,proyectoId),eq(editorialAssets.slot,'structure_proposal')));
+        if(!estructura.realizada||!estructura.videoUrl||!estructura.notasGeminiUrl||!propuesta)throw new ErrorFichaViva(409,'Completa primero la reunión de estructura, su material y la propuesta antes de realizar las sesiones de capítulos');
+      }
+    }
+    if (!reunion.fechaHora || reunion.fechaHora > new Date()&&!allowEarlyMeetingCompletion()) throw new ErrorFichaViva(400, 'No puedes marcar como realizada una sesión que todavía no ocurre');
     const [actualizada] = await tx.update(reunionesExtraccion).set({ realizada: true }).where(eq(reunionesExtraccion.id, reunionId)).returning();
-    await registrarEvento(tx, { actorId: actor.id, accion: 'REUNION_EXTRACCION_COMPLETADA', entityType: 'proyecto', entityId: proyectoId, proyectoId, detalles: { reunionId, numero: reunion.numero } });
+    await registrarEvento(tx, { actorId: actor.id, accion: 'REUNION_EXTRACCION_COMPLETADA', entityType: 'proyecto', entityId: proyectoId, proyectoId, detalles: { reunionId, numero: reunion.numero, ...(reunion.fechaHora>new Date()?{anticipadaEnPruebas:true}:{}) } });
     return actualizada!;
   });
 }
@@ -104,19 +144,22 @@ function extraerDriveFileId(url: string): string | null {
 const driveLink = z.string().url().max(2000)
   .refine(s => /^https:\/\/(drive|docs)\.google\.com\//.test(s), 'Pega un enlace de Google Drive')
   .refine(s => !!extraerDriveFileId(s), 'No se pudo identificar el archivo en ese enlace. Copia el enlace para compartir desde Drive.');
-export const registrarVideoSesionSchema = z.object({ videoUrl: driveLink }).strict();
-export const subirNotasSesionSchema = z.object({ name: z.string().min(1).max(250), contentBase64: z.string().max(28_000_000) }).strict();
+import {assertDevelopmentFileOmission} from './developmentFiles.js';
+import {omittedFileUrl} from '../../shared/developmentFiles.js';
+
+export const registrarVideoSesionSchema = z.union([z.object({ videoUrl: driveLink }).strict(),z.object({omitUpload:z.literal(true)}).strict()]);
+export const subirNotasSesionSchema = z.union([z.object({omitUpload:z.literal(true)}).strict(),z.object({ name: z.string().min(1).max(250), contentBase64: z.string().max(28_000_000) }).strict(),z.object({driveUrl:editorialDriveUrl}).strict()]);
 
 // Edición/Extracciones de contenido ya existe en la plantilla de todo
 // proyecto EF (CONTENT_EXTRACTIONS) — es también donde el Editor ve su
 // "Material recibido" (ver folderKeysPara en editorWork.ts). No se crea
 // una carpeta aparte: los capítulos cuelgan de esa misma.
-async function obtenerCarpetaExtraccionesContenido(proyectoId: string) {
+async function obtenerCarpetaExtraccionesContenido(proyectoId: string,tipo:'capitulo'|'estructura'='capitulo') {
   const workspace = (await workspaceSummaries([proyectoId])).get(proyectoId);
   if (!workspace || workspace.status !== 'READY' || workspace.contextChanged) throw new ErrorFichaViva(409, 'El espacio documental del proyecto no está listo');
   const [ws] = await db.select().from(projectDriveWorkspaces).where(eq(projectDriveWorkspaces.projectId, proyectoId));
   if (!ws) throw new ErrorFichaViva(409, 'El espacio documental del proyecto no está disponible. Intenta de nuevo.');
-  const [carpeta] = await db.select().from(projectDriveFolders).where(and(eq(projectDriveFolders.workspaceId, ws.id), eq(projectDriveFolders.key, 'CONTENT_EXTRACTIONS'), eq(projectDriveFolders.status, 'READY')));
+  const [carpeta] = await db.select().from(projectDriveFolders).where(and(eq(projectDriveFolders.workspaceId, ws.id), eq(projectDriveFolders.key, tipo==='estructura'?'EDITING':'CONTENT_EXTRACTIONS'), eq(projectDriveFolders.status, 'READY')));
   if (!carpeta) throw new ErrorFichaViva(409, 'La carpeta "Extracciones de contenido" de Edición no está disponible');
   return { ws, carpeta };
 }
@@ -127,18 +170,19 @@ async function obtenerCarpetaExtraccionesContenido(proyectoId: string) {
 export async function registrarVideoSesion(proyectoId: string, reunionId: string, input: z.infer<typeof registrarVideoSesionSchema>, actor: ActorFicha, operate: CorporateDriveOperation = withCorporateDrive) {
   if (actor.rol !== 'editor') throw new ErrorFichaViva(403, 'Esta acción corresponde al Editor asignado');
   await verificarAccesoFichaViva(proyectoId, actor);
-  const [reunion] = await db.select({ id: reunionesExtraccion.id, numero: reunionesExtraccion.numero }).from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id, reunionId), eq(reunionesExtraccion.proyectoId, proyectoId)));
+  const [reunion] = await db.select({ id: reunionesExtraccion.id, numero: reunionesExtraccion.numero, tipo: reunionesExtraccion.tipo }).from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id, reunionId), eq(reunionesExtraccion.proyectoId, proyectoId)));
   if (!reunion) throw new ErrorFichaViva(404, 'Sesión no encontrada en este proyecto');
+  if('omitUpload' in input)return omitirArchivoSesion(proyectoId,reunionId,'videoUrl',actor,operate);
   const fileId = extraerDriveFileId(input.videoUrl)!;
   const resourceKey = new URL(input.videoUrl).searchParams.get('resourcekey') ?? undefined;
   if (resourceKey && !/^[\w-]+$/.test(resourceKey)) throw new ErrorFichaViva(400, 'El enlace de Drive contiene una clave de recurso inválida');
-  const { ws, carpeta } = await obtenerCarpetaExtraccionesContenido(proyectoId);
+  const { ws, carpeta } = await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
   const url = await operate(async ({ integration, storage }) => {
     if (ws.integrationId !== integration.id || ws.storageContextId !== integration.storageContextId) throw new ErrorFichaViva(409, 'La conexión de Drive cambió');
     if (!storage.copyFile) throw new ErrorFichaViva(503, 'Drive no permite copiar archivos');
-    const destino = await findOrCreateChapterInterviewFolder(storage, carpeta.driveFolderId, reunion.numero);
+    const destino = await findOrCreateChapterInterviewFolder(storage, carpeta.driveFolderId, reunion.numero, reunion.tipo);
     try {
-      const copyInput = { fileId, name: `Grabación · Capítulo ${reunion.numero}`, parentFolderId: destino.providerFileId, ...(resourceKey ? { resourceKey } : {}) };
+      const copyInput = { fileId, name: reunion.tipo === 'estructura' ? 'Grabación · Reunión de estructura' : `Grabación · Capítulo ${reunion.numero}`, parentFolderId: destino.providerFileId, ...(resourceKey ? { resourceKey } : {}) };
       let copia;
       try { copia = await storage.copyFile(copyInput); }
       catch (e) {
@@ -164,20 +208,20 @@ export async function registrarVideoSesion(proyectoId: string, reunionId: string
 const MIME_TYPES_NOTAS: Record<string, string> = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', doc: 'application/msword', txt: 'text/plain' };
 export async function subirNotasSesion(proyectoId: string, reunionId: string, input: z.infer<typeof subirNotasSesionSchema>, actor: ActorFicha, operate: CorporateDriveOperation = withCorporateDrive) {
   if (actor.rol !== 'editor') throw new ErrorFichaViva(403, 'Esta acción corresponde al Editor asignado');
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(input.contentBase64)) throw new ErrorFichaViva(400, 'Archivo inválido');
-  const content = Buffer.from(input.contentBase64, 'base64');
-  if (!content.length || content.length > 20 * 1024 * 1024 || content.toString('base64') !== input.contentBase64) throw new ErrorFichaViva(400, 'El archivo debe pesar entre 1 byte y 20 MB');
-  const ext = input.name.split('.').pop()?.toLowerCase();
-  if (!ext || !MIME_TYPES_NOTAS[ext] || /[\x00-\x1f]/.test(input.name)) throw new ErrorFichaViva(400, 'Selecciona un PDF, Word o archivo de texto');
   await verificarAccesoFichaViva(proyectoId, actor);
-  const [reunion] = await db.select({ id: reunionesExtraccion.id, numero: reunionesExtraccion.numero }).from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id, reunionId), eq(reunionesExtraccion.proyectoId, proyectoId)));
+  const [reunion] = await db.select({ id: reunionesExtraccion.id, numero: reunionesExtraccion.numero, tipo: reunionesExtraccion.tipo }).from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id, reunionId), eq(reunionesExtraccion.proyectoId, proyectoId)));
   if (!reunion) throw new ErrorFichaViva(404, 'Sesión no encontrada en este proyecto');
-  const { ws, carpeta } = await obtenerCarpetaExtraccionesContenido(proyectoId);
+  if('omitUpload' in input)return omitirArchivoSesion(proyectoId,reunionId,'notasGeminiUrl',actor,operate);
+  const { ws, carpeta } = await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
   const url = await operate(async ({ integration, storage }) => {
     if (ws.integrationId !== integration.id || ws.storageContextId !== integration.storageContextId) throw new ErrorFichaViva(409, 'La conexión de Drive cambió');
+    const source='driveUrl' in input?await readEditorialDriveSource(input.driveUrl,storage):input;
+    const content=Buffer.from(source.contentBase64,'base64'),ext=source.name.split('.').pop()?.toLowerCase();
+    if(!content.length||content.length>20*1024**2||content.toString('base64')!==source.contentBase64)throw new ErrorFichaViva(400,'El archivo debe pesar entre 1 byte y 20 MB');
+    if(!ext||!MIME_TYPES_NOTAS[ext]||/[\\/\x00-\x1f]/.test(source.name))throw new ErrorFichaViva(400,'Selecciona un PDF, Word o archivo de texto');
     if (!storage.uploadFile) throw new ErrorFichaViva(503, 'Drive no permite subir archivos');
-    const destino = await findOrCreateChapterInterviewFolder(storage, carpeta.driveFolderId, reunion.numero);
-    const file = await storage.uploadFile({ name: input.name, mimeType: MIME_TYPES_NOTAS[ext]!, parentFolderId: destino.providerFileId, content });
+    const destino = await findOrCreateChapterInterviewFolder(storage, carpeta.driveFolderId, reunion.numero, reunion.tipo);
+    const file = await storage.uploadFile({ name: source.name, mimeType: MIME_TYPES_NOTAS[ext]!, parentFolderId: destino.providerFileId, content });
     return `https://drive.google.com/file/d/${file.providerFileId}/view`;
   });
   return db.transaction(async tx => {
@@ -185,6 +229,30 @@ export async function subirNotasSesion(proyectoId: string, reunionId: string, in
     await registrarEvento(tx, { actorId: actor.id, accion: 'EXTRACCION_SESION_ARCHIVO_SUBIDO', entityType: 'proyecto', entityId: proyectoId, proyectoId, detalles: { reunionId, tipo: 'notas' } });
     return actualizada!;
   });
+}
+
+export async function subirVideoSesion(proyectoId:string,reunionId:string,stream:Readable,name:string,mime:string,actor:ActorFicha,operate:CorporateDriveOperation=withCorporateDrive){
+  if(actor.rol!=='editor')throw new ErrorFichaViva(403,'Esta acción corresponde al Editor asignado');
+  await verificarAccesoFichaViva(proyectoId,actor);
+  const [reunion]=await db.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.proyectoId,proyectoId),eq(reunionesExtraccion.id,reunionId)));
+  if(!reunion)throw new ErrorFichaViva(404,'Sesión no encontrada en este proyecto');
+  if(!reunion.realizada)throw new ErrorFichaViva(409,'Marca primero la reunión como realizada');
+  if(!mime.startsWith('video/'))throw new ErrorFichaViva(400,'Selecciona un archivo de video');
+  const {ws,carpeta}=await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
+  const staged=await savePrivateMedia(stream,name,mime);
+  try{
+    const url=await operate(async({integration,storage})=>{
+      if(ws.integrationId!==integration.id||ws.storageContextId!==integration.storageContextId)throw new ErrorFichaViva(409,'La conexión de Drive cambió');
+      if(!storage.uploadFile)throw new ErrorFichaViva(503,'Drive no permite subir archivos');
+      const destino=await findOrCreateChapterInterviewFolder(storage,carpeta.driveFolderId,reunion.numero,reunion.tipo);
+      const content=privateMediaStream(staged.storageKey);
+      try{const file=await storage.uploadFile({name:staged.name,mimeType:mime,parentFolderId:destino.providerFileId,content});return `https://drive.google.com/file/d/${file.providerFileId}/view`;}finally{content.destroy();}
+    });
+    return db.transaction(async tx=>{
+      const [updated]=await tx.update(reunionesExtraccion).set({videoUrl:url}).where(eq(reunionesExtraccion.id,reunionId)).returning();
+      await registrarEvento(tx,{actorId:actor.id,accion:'EXTRACCION_SESION_ARCHIVO_SUBIDO',entityType:'proyecto',entityId:proyectoId,proyectoId,detalles:{reunionId,tipo:'video',origen:'archivo'}});return updated!;
+    });
+  }finally{await removePrivateMedia(staged.storageKey);}
 }
 
 // Cambio de fecha/hora de una sesión — bidireccional (Editor↔Autor) y
@@ -260,4 +328,20 @@ export async function autorRespondeCambioSesion(proyectoId: string, solicitudId:
 }
 export async function listarSolicitudesCambioSesion(proyectoId: string) {
   return db.select().from(reunionExtraccionSolicitudes).where(and(eq(reunionExtraccionSolicitudes.proyectoId, proyectoId), eq(reunionExtraccionSolicitudes.estado, 'pendiente')));
+}
+
+async function omitirArchivoSesion(proyectoId:string,reunionId:string,campo:'videoUrl'|'notasGeminiUrl',actor:ActorFicha,operate:CorporateDriveOperation){
+ assertDevelopmentFileOmission();
+ const [reunion]=await db.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id,reunionId),eq(reunionesExtraccion.proyectoId,proyectoId)));
+ if(!reunion)throw new ErrorFichaViva(404,'Sesión no encontrada');
+ const {ws,carpeta}=await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
+ return operate(async({integration,storage})=>{
+  if(ws.integrationId!==integration.id||ws.storageContextId!==integration.storageContextId)throw new ErrorFichaViva(409,'La conexión de Drive cambió');
+  const folder=await findOrCreateChapterInterviewFolder(storage,carpeta.driveFolderId,reunion.numero,reunion.tipo);
+  return db.transaction(async tx=>{
+   const [updated]=await tx.update(reunionesExtraccion).set({[campo]:omittedFileUrl(folder.providerFileId)}).where(eq(reunionesExtraccion.id,reunionId)).returning();
+   await registrarEvento(tx,{actorId:actor.id,accion:'EXTRACCION_ARCHIVO_OMITIDO_DESARROLLO',entityType:'proyecto',entityId:proyectoId,proyectoId,detalles:{reunionId,campo}});
+   return updated!;
+  });
+ });
 }

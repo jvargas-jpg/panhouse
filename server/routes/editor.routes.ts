@@ -10,9 +10,10 @@ import { reportarBloqueoEditorial, resolverBloqueoEditorial } from '../helpers/e
 import { cancelarRequestEditor, crearRequestEditor, listarRequestsEditor, obtenerRequestEditorDetalle, responderRequestEditor, decidirRequestEditor, listarAclaracionesRecibidas } from '../helpers/editorOwnRequests.js';
 import { listarMisProyectos, obtenerMiProyecto } from '../helpers/editorProjects.js';
 import { EDITOR_REQUEST_TYPES } from '../../shared/editorOwn.js';
-import { getEditorialReviewGuide, submitEditorialReview, submitEditorialReviewSchema, editorialReviewContent } from '../helpers/editorialReview.js';
+import { getEditorialReviewGuide, submitEditorialReview, submitEditorialReviewSchema, editorialReviewContent, continueEditorialAudio } from '../helpers/editorialReview.js';
 import { AuthorPortalError } from '../helpers/authorPortal.js';
 import { DriveIntegrationError } from '../modules/integrations/google-drive/errors.js';
+import {setupEditorialFolders,uploadEditorialAsset,editorialAssetUploadSchema} from '../helpers/editorialAssets.js';
 const idSchema=z.object({id:z.string().uuid()});
 export async function editorRoutes(app: FastifyInstance) {
   const self={preHandler:[requireAuth,requireRole('editor')]};
@@ -26,6 +27,9 @@ export async function editorRoutes(app: FastifyInstance) {
     }
   };
   app.get('/proyectos/:id/guia',self,async(req,reply)=>reviewCommand(reply,()=>getEditorialReviewGuide(idSchema.parse(req.params).id,req.user!)));
+  app.post('/proyectos/:id/audiocapitulos/continuar',self,async(req,reply)=>reviewCommand(reply,()=>{z.object({}).strict().parse(req.body??{});return continueEditorialAudio(idSchema.parse(req.params).id,req.user!);}));
+  app.post('/proyectos/:id/preparar-edicion',self,async(req,reply)=>reviewCommand(reply,()=>setupEditorialFolders(idSchema.parse(req.params).id,req.user!)));
+  app.post('/proyectos/:id/documentos',{...self,bodyLimit:70_100_000},async(req,reply)=>reviewCommand(reply,()=>uploadEditorialAsset(idSchema.parse(req.params).id,editorialAssetUploadSchema.parse(req.body),req.user!)));
   app.post('/proyectos/:id/revisiones',{...self,bodyLimit:28_100_000},async(req,reply)=>reviewCommand(reply,()=>submitEditorialReview(idSchema.parse(req.params).id,submitEditorialReviewSchema.parse(req.body),req.user!)));
   app.get('/proyectos/:id/revisiones/:reviewId/:kind',self,async(req,reply)=>reviewCommand(reply,async()=>{
     const p=reviewParams.parse(req.params),file=await editorialReviewContent(p.id,p.reviewId,p.kind==='feedback',req.user!);

@@ -7,7 +7,7 @@ import { solicitarProcesoArea, actuarSolicitudArea } from '../helpers/solicitude
 import type { Readable } from 'node:stream';
 import type { CorporateDriveOperation } from '../modules/integrations/google-drive/corporate.js';
 import { DriveIntegrationError } from '../modules/integrations/google-drive/errors.js';
-import { importarDocumentoPreparacion, importarDocumentoPreparacionSchema, preparationDocumentCampoSchema, subirArchivoPreparacion } from '../helpers/preparationFiles.js';
+import { omitirDocumentoPreparacion, importarDocumentoPreparacion, importarDocumentoPreparacionSchema, preparationDocumentCampoSchema, subirArchivoPreparacion } from '../helpers/preparationFiles.js';
 import { DOCUMENT_UPLOAD_LIMIT, VIDEO_UPLOAD_LIMIT } from '../../shared/preparationDocuments.js';
 import { enviarMeetInicial, enviarMeetInicialSchema, pararPrimerContacto } from '../helpers/primerContacto.js';
 import { AuthorPortalError } from '../helpers/authorPortal.js';
@@ -40,6 +40,11 @@ export async function operacionEspecialistaRoutes(app: FastifyInstance, options:
   app.post('/proyectos/:proyectoId/preparacion-inicial/documentos/importar',{preHandler:[requireAuth,requireRole('especialista')]},async req=>{
     const {proyectoId}=proyectoParams.parse(req.params);
     return importarDocumentoPreparacion(proyectoId,importarDocumentoPreparacionSchema.parse(req.body),req.user!,options.drive);
+  });
+  app.post('/proyectos/:proyectoId/preparacion-inicial/documentos/:campo/omitir',{preHandler:[requireAuth,requireRole('especialista')]},async req=>{
+    const {proyectoId,campo}=proyectoParams.extend({campo:preparationDocumentCampoSchema}).parse(req.params);
+    z.object({}).strict().parse(req.body??{});
+    return omitirDocumentoPreparacion(proyectoId,campo,req.user!,options.drive);
   });
   // Raw binary avoids base64 overhead for meeting recordings. The helper bounds and validates the stream.
   await app.register(async binary=>{

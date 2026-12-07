@@ -1,6 +1,8 @@
 import type { EditorWorkDetail } from './editorOwn.js';
+import type {EditorialAsset} from './editorialAssets.js';
 export type EditorialReviewKind = 'chapter' | 'manuscript' | 'titles';
 export interface EditorialReviewMetadata {
+  omitUpload?: true;
   kind: EditorialReviewKind;
   version: number;
   requestKey: string;
@@ -8,6 +10,7 @@ export interface EditorialReviewMetadata {
   proposedTitles?: string[];
 }
 export interface EditorialReviewResponse {
+  omitUpload?: true;
   feedbackFile?: { id: string; name: string; url: string; mimeType: string; revisionId: string };
   selectedTitle?: string;
 }
@@ -26,7 +29,10 @@ export interface EditorialReviewGuide {
   title: string;
   authors: string;
   serviceCode: string;
-  currentStep: 'interviews' | 'chapters' | 'manuscript' | 'titles' | 'complete';
+  currentStep: 'interviews' | 'chapters' | 'kit' | 'audio' | 'manuscript' | 'titles' | 'complete';
+  assets?:EditorialAsset[];
+  kitComplete?:boolean;
+  audioStepContinuedAt?:string|null;
   blockedReason: string | null;
   authorHasAccount: boolean;
   chapters: { number: number; latest: EditorialReviewVersion | null; history: EditorialReviewVersion[] }[];
@@ -38,11 +44,13 @@ export interface EditorialReviewGuide {
 }
 export interface EditorialReviewFile { name: string; contentBase64: string }
 export interface SubmitEditorialReview {
+  omitUpload?: true;
   kind: EditorialReviewKind;
   chapterNumber?: number;
   expectedVersion: number;
   requestKey: string;
   file?: EditorialReviewFile;
+  driveUrl?:string;
   proposedTitles?: string[];
   chaptersConfirmed?: boolean;
 }

@@ -12,6 +12,7 @@ export const reunionesExtraccion = pgTable('reuniones_extraccion', {
   id: uuid('id').primaryKey().defaultRandom(),
   proyectoId: uuid('proyecto_id').notNull().references(() => proyectos.id, { onDelete: 'cascade' }),
   numero: integer('numero').notNull(),
+  tipo: text('tipo').$type<'capitulo' | 'estructura'>().notNull().default('capitulo'),
   // "fecha" queda sin usar (reemplazada por fecha_hora, que combina fecha y
   // hora); no se elimina la columna para no depender del generador
   // interactivo de drizzle-kit por un cambio de nombre/tipo.
@@ -32,7 +33,8 @@ export const reunionesExtraccion = pgTable('reuniones_extraccion', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({
-  proyectoNumeroUnico: unique('reuniones_extraccion_proyecto_numero_unique').on(table.proyectoId, table.numero),
+  proyectoNumeroUnico: unique('reuniones_extraccion_proyecto_numero_unique').on(table.proyectoId, table.tipo, table.numero),
+  estructuraUnica: uniqueIndex('reuniones_extraccion_estructura_unique').on(table.proyectoId).where(sql`${table.tipo}='estructura'`),
 }));
 
 // Solicitud de cambio de fecha/hora de una sesión — bidireccional: el

@@ -6,9 +6,16 @@ import { processMapStages } from './ProjectProcessMap';
 export function projectEntryPath(guide:ProjectGuide,preparation:PreparacionProyecto):string|null {
  if(guide.mode!=='operate')return null;
  const main=guide.paths.find(p=>p.id===guide.currentPath);
+ const welcome=guide.paths.find(p=>p.id==='preparacion_inicial');
+ // La agenda sigue siendo editable después de Edición; eso no la convierte en el siguiente paso.
+ const inPreparation=!main||main.id==='preparacion_inicial'||!!main.preparationTask||main.id==='edicion'&&!welcome?.historicalReadOnly;
+ if(welcome?.state==='Completado'&&!welcome.historicalReadOnly&&inPreparation){
+  const task=processMapStages(guide.paths).flatMap(s=>s.paths).find(p=>p.preparationTask&&!p.historicalReadOnly&&['Disponible','En curso'].includes(p.state));
+  if(task)return task.id;
+ }
  if(main?.id==='preparacion_inicial'&&main.state!=='Completado'){
-  if(preparation.workspace?.status!=='READY'||preparation.workspace.contextChanged)return main.id;
-  const next=processMapStages(guide.paths).flatMap(s=>s.paths).find(p=>p.preparationTask&&p.state!=='Completado'&&p.state!=='No aplica');
+  if(!preparation.recibidoEn||preparation.workspace?.status!=='READY'||preparation.workspace.contextChanged)return main.id;
+  const next=processMapStages(guide.paths).flatMap(s=>s.paths).find(p=>p.preparationTask&&!p.historicalReadOnly&&p.state!=='Completado'&&p.state!=='No aplica');
   if(next)return next.id;
   const editing=guide.paths.find(p=>p.id==='edicion'&&p.state!=='Bloqueado'&&p.state!=='No aplica'&&p.state!=='Completado');
   return editing?.id??main.id;

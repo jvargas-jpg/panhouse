@@ -9,7 +9,7 @@ import { ProjectPortfolioRow } from './ProjectPortfolio';
 import { ProjectProcessMap, processMapStages } from './ProjectProcessMap';
 import { OperationHomeContent } from './OperationHomePage';
 import type { OperationHome } from '../../../shared/operationHome';
-import { ProjectGuide, WizardContacto, WizardCronograma, WizardSolicitarEditor } from './ProjectGuide';
+import { PreparacionWizard, ProjectGuide, WizardContacto, WizardCronograma, WizardSolicitarEditor } from './ProjectGuide';
 import type { ProjectCommandCenter } from '../../../shared/projectCommandCenter';
 import type { GuidedProjectSummary } from '../../../shared/projectPortfolio';
 import type { ProjectPlanning,PlanningActivity } from '../../../shared/projectPlanning';
@@ -38,6 +38,34 @@ function data(supervise=false):ProjectCommandCenter {
  } as unknown as ProjectCommandCenter;
 }
 describe('Navegación y guía editorial',()=>{
+ it('permite saltar entre Corrección y Reunión creativa sin habilitar Continuar mientras hay entregas pendientes',()=>{
+  const center=data(),base=center.guide!.paths[0];
+  center.guide!.paths=[{...base,id:'correccion',label:'Corrección',waitingFor:'Corrector externo',currentStep:'Corrección en proceso',correctionExternal:true},{...base,id:'direccion_creativa',label:'Reunión creativa',waitingFor:'Líder Creativo',currentStep:'Esperando reunión creativa'}];
+  const correction=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=correccion');
+  expect(correction).toContain('Ir a proceso de Reunión creativa');expect(correction).toMatch(/<button\b(?=[^>]*disabled)[^>]*>Continuar<\/button>/);
+  const creative=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=direccion_creativa');expect(creative).toContain('Ir a proceso de Corrección');
+ });
+ it('la bienvenida completada queda verde y al abrirla solo muestra las carpetas',()=>{
+  const center=data(),base=center.guide!.paths[0];
+  center.preparacion={recibidoEn:'2026-11-24T12:00:00Z',workspace:{status:'READY',contextChanged:false,rootFolderUrl:'https://drive.google.com/drive/folders/qa'}} as PreparacionProyecto;
+  center.guide!.paths.unshift({...base,id:'preparacion_inicial',label:'Bienvenida',state:'Completado',currentStep:'Carpetas creadas',waitingFor:null,requirements:[],steps:[],action:null,historicalReadOnly:true});
+  const map=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?procesos=1');
+  expect(map).toMatch(/class="flow-node flow-node-done[^"]*" data-process="preparacion_inicial"/);
+  const detail=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=preparacion_inicial');
+  expect(detail).toContain('Bienvenida completada');expect(detail).toContain('Continuar →');
+  expect(detail).not.toContain('Solicitar Editor');expect(detail).not.toContain('Programar sesiones');
+ });
+ it.each(['READY','PENDING','ERROR'] as const)('conserva la bienvenida sin recepción aunque las carpetas estén %s',status=>{
+  const center=data();center.preparacion.workspace={status,contextChanged:false} as PreparacionProyecto['workspace'];
+  const html=render(<PreparacionWizard id="qa" data={center} title="Libro de Jhosep" onContinue={()=>{}}/>);
+  expect(html).toContain('Bienvenido al proyecto Libro de Jhosep');expect(html).toContain('Comencemos');expect(html).not.toContain('Carpetas creadas');
+ });
+ it('explica en el lateral el bloqueo real sin ofrecer operaciones',()=>{
+  const center=data(true),base=center.guide!.paths[0];
+  center.guide!.paths=[{...base,id:'diseno',label:'Diseño',state:'Bloqueado',waitingFor:null,blockingReasons:['Aprobar el brief'],requirements:[{id:'brief',label:'Aprobar el brief',satisfied:false,source:'qa'}]}];
+  const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=diseno');
+  expect(html).toContain('Orientación · DISEÑO');expect(html).toContain('Antes de continuar');expect(html).toContain('Para habilitar esta etapa');expect(html).toContain('Aprobar el brief');expect(html).not.toContain('<form');
+ });
  it.each(['edicion','correccion','direccion_creativa','diseno','revision_interna_cubierta','validacion_cubierta','calidad','soporte_digital','lanzamiento','impresion','distribucion','proceso_adicional'])('usa el diseño editorial compartido en %s sin cambiar los permisos',id=>{
   const center=data(true),base=center.guide!.paths[0];
   center.guide!.paths=[{...base,id,label:id,currentStep:'Revisar entrega',requirements:[],waitingFor:'Editor',steps:[{id:'recibido',label:'Entrega recibida',completed:true,requirements:[]},{id:'revision',label:'Revisar entrega',completed:false,requirements:[]}]}];
@@ -45,6 +73,7 @@ describe('Navegación y guía editorial',()=>{
   const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso='+id);
   expect(html).toContain('data-guide-stage="'+guideStageCopy(id,id).label+'"');expect(html).toContain(guideStageCopy(id,id).title);
   expect(html).toContain('aria-label="Avance de esta etapa"');expect(html).toContain('aria-current="step"');
+  expect(html).toContain('aria-label="Situación de esta etapa"');expect(html).toContain('El siguiente avance depende de Editor');
   expect(html).not.toContain('<form');expect(html).not.toContain('Operación autorizada');
   expect(html).toContain('data-guide-stage="PAQUETE FINAL"');
  });
@@ -78,7 +107,10 @@ describe('Navegación y guía editorial',()=>{
  it('impide subir o importar antes de crear las carpetas',()=>{
   const preparation={...Object.fromEntries(INITIAL_PREPARATION_DOCUMENTS.map(d=>[d.field,null])),editable:true} as PreparacionProyecto;
   const html=render(<PreparationFiles id="qa" preparation={preparation} onSaved={()=>{}}/>);
-  expect(html).toContain('Crea primero las carpetas');expect(html.match(/disabled=""/g)).toHaveLength(21);
+  expect(html).toContain('Crea primero las carpetas');
+  const controls=html.match(/<(?:button|input)\b[^>]*>/g)??[];
+  expect(controls.length).toBeGreaterThan(0);
+  expect(controls.every(control=>control.includes('disabled=""'))).toBe(true);
  });
  it('los enlaces antiguos de cronogramas abren la pantalla unificada de archivos',()=>{
   const center=data(),base=center.guide!.paths[0];
@@ -170,10 +202,32 @@ describe('Navegación y guía editorial',()=>{
   const center=data();center.guide!.paths[0].assignee='Editor anterior';
   expect(solicitudEditor(center)).toMatch(/disabled="">Continuar /);
  });
+ it('ofrece estructura como reunión opcional y conserva la siguiente sesión de capítulo',()=>{
+  const empty=render(<WizardCronograma id="qa" data={data()} onContinue={()=>{}}/>,'/',client=>client.setQueryData(['extraccion','qa'],{reuniones:[]}));
+  expect(empty).toContain('¿Quieres agregar una reunión de estructura?');
+  expect(empty).toContain('Sí, agregar una reunión de estructura');
+  const scheduled=render(<WizardCronograma id="qa" data={data()} onContinue={()=>{}}/>,'/',client=>client.setQueryData(['extraccion','qa'],{reuniones:[{id:'structure',tipo:'estructura',numero:1,fechaHora:'2026-12-10T14:00:00Z',duracionMinutos:60,realizada:false}]}));
+  expect(scheduled).toContain('Editar reunión de estructura');
+  expect(scheduled).toContain('Sesión 1');
+  expect(scheduled).not.toContain('¿Quieres agregar');
+ });
  it('muestra acciones independientes para editar cada sesión programada y ninguna para las realizadas',()=>{
   const html=render(<WizardCronograma id="qa" data={data()} onContinue={()=>{}}/>,'/',client=>client.setQueryData(['extraccion','qa'],{reuniones:[1,2,3].map(numero=>({id:'sesion-'+numero,numero,fechaHora:'2026-11-20T14:00:00Z',duracionMinutos:90,realizada:numero===3}))}));
   expect(html).toContain('aria-label="Editar reunión 1"');expect(html).toContain('aria-label="Editar reunión 2"');expect(html).not.toContain('aria-label="Editar reunión 3"');
   expect(html).toContain('Hora: 10:00');expect(html).toContain('Fecha y hora · Caracas');
+ });
+ it('ofrece borrar sesiones pendientes y protege el último capítulo aunque haya estructura',()=>{
+  const base={fechaHora:'2026-12-10T14:00:00Z',duracionMinutos:60,realizada:false};
+  const html=render(<WizardCronograma id="qa" data={data()} onContinue={()=>{}}/>,'/',client=>client.setQueryData(['extraccion','qa'],{reuniones:[{...base,id:'structure',tipo:'estructura',numero:1},{...base,id:'chapter',tipo:'capitulo',numero:1}]}));
+  expect(html).toMatch(/<button\b(?=[^>]*aria-label="Borrar sesión 1")(?=[^>]*disabled)/);
+  expect(html).toMatch(/<button\b(?=[^>]*aria-label="Borrar reunión de estructura")(?![^>]*disabled)/);
+  const several=render(<WizardCronograma id="qa" data={data()} onContinue={()=>{}}/>,'/',client=>client.setQueryData(['extraccion','qa'],{reuniones:[1,2,3].map(numero=>({...base,id:'s-'+numero,numero,realizada:numero===3}))}));
+  expect(several).toMatch(/<button\b(?=[^>]*aria-label="Borrar sesión 1")(?![^>]*disabled)/);
+  expect(several).toContain('Borrar sesión 2');expect(several).not.toContain('Borrar sesión 3');
+ });
+ it('no ofrece borrar sesiones en la vista de consulta',()=>{
+  const html=render(<WizardCronograma id="qa" data={data()} readOnly onContinue={()=>{}}/>,'/',client=>client.setQueryData(['extraccion','qa'],{reuniones:[1,2].map(numero=>({id:'s-'+numero,numero,fechaHora:'2026-12-10T14:00:00Z',duracionMinutos:60,realizada:false}))}));
+  expect(html).not.toContain('Borrar sesión');
  });
  it('Especialista ofrece una única sección Proyectos y Solicitudes como seguimiento',()=>{
   const html=render(<SpecialistSidebarNav/>,'/?vista=proyectos');

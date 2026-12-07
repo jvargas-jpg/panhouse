@@ -22,6 +22,8 @@ import { RrppLanzamientosPage } from './rrpp/RrppLanzamientosPage';
 import { SolicitudesPage } from './especialista/SolicitudesPage';
 import { GoogleDrivePage } from './integrations/GoogleDrivePage';
 import { useMe } from './auth/useAuth';
+import { Messenger } from './messenger/Messenger';
+import {ExternalCorrectionPage} from './externo/ExternalCorrectionPage';
 
 // Los gráficos se comparten entre Indicadores Comerciales y RRPP.
 const MetricasPage = lazy(() => import('./comercial/MetricasPage').then((m) => ({ default: m.MetricasPage })));
@@ -35,8 +37,10 @@ function ProjectListEntry() {
 
 export function App() {
   return (
-    <Routes>
+    <><Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/externo/contrato" element={<ExternalCorrectionPage talent/>}/>
+      <Route path="/externo/correccion" element={<ExternalCorrectionPage/>}/>
       <Route path="/autor/activar" element={<AuthorCredentials/>}/>
       <Route path="/autor/recuperar" element={<AuthorCredentials reset/>}/>
 
@@ -106,6 +110,6 @@ export function App() {
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    </Routes><Messenger/></>
   );
 }

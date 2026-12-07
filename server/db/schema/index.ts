@@ -39,3 +39,6 @@ export * from './authorPortal.js';
 
 export * from './validationDelivery.js';
 export * from './projectPlanning.js';
+export * from './messenger.js';
+export * from './editorialAssets.js';
+export * from './externalCorrection.js';

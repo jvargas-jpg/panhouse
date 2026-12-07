@@ -10,11 +10,12 @@ import { editorialInterventions, EDITORIAL_RESPONSIBLE } from './editorialChief.
 import { evaluarGateMomentoReunionCreativa } from './gates.js';
 import { requiereEditorParaExtracciones, tieneProcesosPosterioresALaPreparacion } from './preparacionWorkflow.js';
 import { chapterProgress, pathProgress } from './projectProgress.js';
-import { preparationPaths } from './preparationPaths.js';
+import { preparationPaths, preparationWelcome } from './preparationPaths.js';
 import { projectPlanning, type PolicyMap } from './planning/projectPlan.js';
 import { policiesFromRows } from './planning/policies.js';
 import { stageTimingId } from './planning/stageTiming.js';
 import { INITIAL_PREPARATION_DOCUMENTS } from '../../shared/preparationDocuments.js';
+import {editorialTracking} from '../../shared/editorialAssets.js';
 
 // Escritura Fantasma (EF): reuniones de extracción, sub-paso de Preparación
 // Inicial antes de poder solicitar Editor. Otros servicios (EEC, etc.) no
@@ -74,7 +75,7 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
   step('contacto', 'Primer contacto', [req('contact','Primer contacto realizado',p.primerContactoEn,'preparaciones_proyecto')]),
   step('documentos', 'Archivos iniciales del proyecto', INITIAL_PREPARATION_DOCUMENTS.map(d=>req(d.field,d.label,p[d.field],'preparaciones_proyecto'))),
   ...(requiereExtraccion || facts.serviceCode==='EF' && extraccion.length>0 ? [
-   step('reuniones_extraccion', 'Cronograma de extracciones', [req('extraction-meetings','Al menos una sesión de extracción programada',extraccion.length>0,'reuniones_extraccion')]),
+   step('reuniones_extraccion', 'Cronograma de extracciones', [req('extraction-meetings','Al menos una sesión de extracción programada',extraccion.some(s=>s.tipo!=='estructura'),'reuniones_extraccion')]),
    ...(requiereEditorExtraccion ? [step('editor_extraccion', 'Solicitar Editor', [req('extraction-editor','Editor asignado por Jefatura de Edición',editorAsignado,'project_assignments / proyectos')])] : []),
    // "Subir archivos de la extracción" (grabación/transcripción) NO va
    // aquí: quien conduce la entrevista y produce esos archivos es el
@@ -133,10 +134,10 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
     action = { kind: 'request_editor', label: needsResponse ? 'Reenviar solicitud de Editor' : 'Solicitar Editor' };
     waitingSince=requestedAt;
    } else if (extraccionPendiente) {
-    canAct = true; waiting = null;
-    currentStep = 'Subir archivos de la extracción';
-    instruction = 'Sube los enlaces de Drive de la grabación y transcripción de las sesiones de extracción antes de continuar con la coordinación editorial.';
-    action = { kind: 'extraction_files', label: 'Subir archivos de la extracción' };
+    canAct = false; waiting = 'Editor';
+    currentStep = 'Esperando archivos de la extracción del Editor';
+    instruction = 'El Editor que realizó la entrevista debe incorporar la grabación y las notas de Gemini de cada sesión. El seguimiento se actualizará cuando complete los materiales.';
+    waitingSince = assignedAt;
    } else {
     const current = editorial.find(i => i.state === 'Esperando Especialista') ?? editorial.find(i => i.state !== 'Completadas');
     const chapter = facts.chapters.find(c => c.fechaEntregaEditor && !c.fechaEnvioAutor);
@@ -155,7 +156,9 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
     if(chapter)action={kind:'chapter_author',label:`Registrar envío del capítulo ${chapter.numero} al Autor`,chapter:chapter.numero};
    }
   } else if (process.tipo === 'correccion') {
-   const c = facts.correction.find(c=>!c.resultado) ?? facts.correction[0];
+   const external=facts.externalCorrections?.[0];
+   const linked=external?contracts.find(r=>r.id===external.contractId):null;
+   const c = linked?facts.correction.find(c=>c.id===linked.correccionId): facts.correction.find(c=>!c.resultado) ?? facts.correction[0];
    const decision=facts.decisions.find(d=>d.originCorreccionId===c?.id&&d.status!=='resuelta');
    const contract = c ? contracts.find(x=>x.correccionId===c.id) : undefined;
    requirements = c ? [req('review','Revisión previa de Jefatura, cuando aplica',!c.requiereRevisionPrevia || c.revisionPreviaConfirmada,'correcciones'),req('contract','Contrato confirmado para el corrector',c.contratoConfirmado,'contratos_correccion'),req('assignee','Corrector contactado y asignación formal',c.fechaAsignada,'correcciones'),req('word','Word con control de cambios recibido',c.controlCambiosUrl,'correcciones'),req('report','Informe técnico recibido',c.informeTecnicoUrl,'correcciones')] : [];
@@ -168,8 +171,16 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
    if(!c)instruction='No hay una intervención de Corrección iniciada. Define alcance y páginas para conocer sus requisitos y contactar al Corrector.';
    requestedAt=iso(c?.createdAt); assignedAt=iso(c?.asignadoEn??c?.fechaAsignada); assignee=c?.correctorNombre??assignments.find(a=>a.a.usuarioId===c?.correctorId)?.name??null;
    waitingSince=waiting==='Corrector externo'?assignedAt:waiting==='Talento Humano'?iso(contract?.requestedAt):requestedAt; dueAt=iso(c?.dueAt);
-   if(c?.controlCambiosUrl) delivery={receivedAt:iso(c.entregadoEn??c.fechaEntrega),url:c.controlCambiosUrl,label:'Word con control de cambios'};
-   if(decision?.status==='informacion_solicitada'){
+   if(c?.controlCambiosUrl) delivery={receivedAt:iso(c.entregadoEn??c.fechaEntrega),url:c.controlCambiosUrl,label:external?'Tripa revisada':'Word con control de cambios'};
+   if(external||!c){
+    const approved=facts.approvals.some(r=>r.status==='approved'&&r.editorialReview?.kind==='manuscript');
+    requirements=external?[req('contract','Talento Humano confirmó el envío del contrato',external.hrConfirmedAt,'external_correction_contracts'),req('reviewed','Tripa revisada recibida',external.files.reviewed,'external_correction_contracts'),req('corrected','Tripa corregida recibida',external.files.corrected,'external_correction_contracts'),req('complete','El corrector completó y envió la entrega',external.completedAt,'external_correction_contracts')]:[req('manuscript','Tripa completa aprobada por el Autor',approved,'approval_requests'),req('title','Título definitivo aprobado',facts.p.tituloDefinitivo,'proyectos'),req('complete','El corrector completó y envió la entrega',false,'external_correction_contracts')];
+    complete=!!external?.completedAt;waiting=external?external.hrConfirmedAt?complete?null:'Corrector externo':'Talento Humano':null;canAct=!external&&approved&&!!facts.p.tituloDefinitivo;
+    currentStep=complete?'Corrección completada':external?.hrConfirmedAt?'Contrato enviado · Corrección en proceso':external?'Esperando confirmación de contrato enviado':'Solicitar contrato de Corrección';
+    instruction=external?.hrConfirmedAt?'Comparte el enlace con el corrector. La guía avanza cuando entregue las versiones revisada y corregida y pulse Completar y enviar.':external?'La solicitud fue enviada a Talento Humano. Esperamos su confirmación mediante el enlace.':'Completa el contrato; la tripa aprobada, su título, Autor y páginas se toman automáticamente.';
+    action=!external?{kind:'correction_start',label:currentStep}:null;requestedAt=iso(external?.createdAt);assignedAt=iso(external?.hrConfirmedAt);waitingSince=waiting?iso(external?.hrConfirmedAt??external?.createdAt):null;
+   }
+   if(!external&&decision?.status==='informacion_solicitada'){
     waiting=decision.requestedByUserId===specialist?null:'Especialista solicitante';canAct=!waiting;
     currentStep='Responder información solicitada por Jefatura';instruction=decision.requestedInfoMessage??'Completa la información requerida para la revisión previa.';
     action={kind:'decision_response',label:'Responder a Jefatura',targetId:decision.id};waitingSince=iso(decision.requestedInfoAt);
@@ -195,7 +206,10 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
    instruction = process.motivoNoIniciado ?? 'Reunión, brief, concepto y recursos se conservan en el flujo creativo existente.';
    if(!c)action={kind:'creative_request',label:'Solicitar reunión creativa'};
   } else if (process.tipo === 'diseno') {
-   const d = facts.designs.find(d=>!d.cerradoEn);
+   // El orden de creación no debe ocultar la aprobación pendiente de una
+   // muestra detrás de una cubierta o diagramación solicitada después.
+   const d = (['muestra_diagramacion','cubierta_extendida','diagramacion'] as const)
+    .map(type=>facts.designs.find(d=>d.tipo===type&&!d.cerradoEn)).find(d=>!!d);
    const missingDesign=(['muestra_diagramacion','cubierta_extendida','diagramacion'] as const).find(type=>!currentDesignVersion(facts,type));
    const v = d ? facts.versions.find(v=>v.v.disenoId===d.id)?.v : undefined;
    const creative = creativeReady(facts);
@@ -269,6 +283,16 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
     requirements.push(req('block',live.find(w=>w.estado==='bloqueado')?.gate??'Resolver el bloqueo registrado en este proceso',false,'work_items.gate_bloqueante'));
    }
   }
+  let tracking:GuidePath['editorialTracking'];
+  if(process.tipo==='edicion'&&facts.editorId&&facts.serviceCode==='EF'&&(facts.approvals.some(r=>r.editorialReview)||facts.extraction.some(s=>!s.realizada||!s.videoUrl||!s.notasGeminiUrl)||facts.extraction.length>0&&!facts.chapters.length||facts.editorialAssets.length)){
+   const numbers=[...new Set([...facts.chapters.map(c=>c.numero),...facts.extraction.filter(s=>s.tipo!=='estructura').map(s=>s.numero)])].sort((a,b)=>a-b);
+   tracking=editorialTracking({editorName:facts.participants.find(p=>p.id===facts.editorId)?.nombre??'Editor asignado',authorName:facts.authorName??'Autor',sessions:facts.extraction,numbers,assets:facts.editorialAssets,reviews:facts.approvals});
+   requirements=[req('editor','Editor asignado por Jefatura de Edición',facts.editorId,'project_assignments'),...tracking.requirements.map((r,i)=>req('editorial-'+i,r.label,r.satisfied,'approval_requests / editorial_assets / reuniones_extraccion'))];
+   complete=tracking.complete&&!!facts.editorId;waiting=complete?null:'Editor';canAct=false;
+   currentStep=complete?'Edición completada':tracking.editorStatus;
+   instruction=complete?'El Autor aprobó el título definitivo. Continúa con el siguiente proceso.':'El Editor y el Autor están trabajando en las entregas. Aquí puedes seguir su avance real.';
+   action=null;
+  }
   const unsafeHistory = process.tipo === 'preparacion_inicial' && downstream;
   if(process.tipo !== 'preparacion_inicial' && !completedPreparation && !downstream && !(process.tipo==='edicion' && puedeSolicitarEditorEnPreparacion)) {
    requirements.unshift(req('preparation','Completar Preparación inicial',false,'preparaciones_proyecto / project_drive_workspaces'));
@@ -280,7 +304,7 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
   if(!complete && !waiting && !canAct && requirements.every(r=>r.satisfied)) requirements.push(req('operation',process.motivoNoIniciado ?? 'Este proceso no tiene una operación pendiente para el Especialista',false,'proceso canónico'));
   if (!steps.length) steps = [step(process.tipo,currentStep,requirements)];
   const state = complete ? 'Completado' : waiting ? 'Esperando tercero' : !canAct && requirements.some(r=>!r.satisfied) ? 'Bloqueado' : process.trabajos.length ? 'En curso' : 'Disponible';
-  paths.push({ id: process.tipo, label: process.nombre, state, currentStep, instruction, responsible: waiting ?? (canAct ? 'Especialista' : person), waitingFor: waiting, requirements, steps,
+  paths.push({ correctionExternal:process.tipo==='correccion'&&((facts.externalCorrections?.length??0)>0||!facts.correction.length),id: process.tipo, label: process.nombre, state, currentStep, instruction, responsible: waiting ?? (canAct ? 'Especialista' : person), waitingFor: waiting, requirements, steps,editorialTracking:tracking,
    requestedAt, assignedAt, assignee, waitingSince:waiting?waitingSince:null, dueAt:complete?null:dueAt, delivery,
    blockingReasons:state==='Bloqueado'?requirements.filter(r=>!r.satisfied).map(r=>r.label):[],
    canContinue: requirements.every(r=>r.satisfied) && !waiting && editable && !unsafeHistory && (canAct || complete),
@@ -294,9 +318,9 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
   path.progress=pathProgress(path,p);
  }
  const preparationPath=paths.find(path=>path.id==='preparacion_inicial');
- if(preparationPath)paths.splice(paths.indexOf(preparationPath)+1,0,...preparationPaths(preparationPath,p,editable,downstream));
+ if(preparationPath)paths.splice(paths.indexOf(preparationPath),1,preparationWelcome(preparationPath,p,editable,downstream),...preparationPaths(preparationPath,p,editable,downstream));
  // Main production line follows editorial progress, never the viewer's action queue.
- const active = !specialist?undefined:paths.find(p=>p.id==='preparacion_inicial' && p.state!=='Completado' && !downstream) ?? paths.find(p=>p.id!=='preparacion_inicial'&&!p.preparationTask&&p.state!=='Completado');
+ const active = !specialist?undefined:paths.find(p=>(p.id==='preparacion_inicial'||p.preparationTask)&&p.state!=='Completado'&&p.state!=='Bloqueado'&&!downstream) ?? paths.find(p=>p.id!=='preparacion_inicial'&&!p.preparationTask&&p.state!=='Completado');
  const supervisionActions:ProjectGuide['supervisionActions']=!['culminado','retirado'].includes(facts.p.estado)?[
   ...(!specialist&&facts.p.notificadoJefatura?[{id:id+':specialist',processId:null,label:'Asignar Especialista para comenzar la gestión',href:'/?vista=asignaciones&proyecto='+id,kind:'assignment' as const}]:[]),
   ...paths.filter(p=>p.waitingFor==='Jefatura'&&['calidad','validacion_cubierta'].includes(p.id)).map(p=>({id:id+':'+p.id,processId:p.id,label:'Asignar Validador · '+p.label,href:'/proyectos/'+id+'?proceso='+p.id,kind:'assignment' as const})),
@@ -306,7 +330,7 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
  for(const path of paths){
   path.timingActivityId=stageTimingId(path,planning);
   const clock=planning.activities.filter(a=>a.processId===path.id&&!['completed','future'].includes(a.state)).sort((a,b)=>Number(b.responsibleActor===path.waitingFor)-Number(a.responsibleActor===path.waitingFor)||Number(b.isLate)-Number(a.isLate))[0];
-  if(clock?.dueAt)path.dueAt=clock.dueAt;
+  if(clock?.dueAt&&path.state!=='Completado')path.dueAt=clock.dueAt;
  }
  return { paths, finalPackage, supervisionActions, planning,
   priorityAction:paths.find(p=>p.canOperate&&p.requiresAction)?.id??null, requiresUserAction:paths.some(p=>p.canOperate&&p.requiresAction),

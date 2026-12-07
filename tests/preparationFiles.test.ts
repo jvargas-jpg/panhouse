@@ -13,6 +13,7 @@ import type { ProjectDriveStorageProvider,StorageItem } from '../server/modules/
 import { DriveIntegrationError } from '../server/modules/integrations/google-drive/errors.js';
 import { crearProyectoDePrueba,completarPreparacionDePrueba } from './helpers/fixtures.js';
 import { limpiarBaseDeDatos } from './helpers/db.js';
+import {env} from '../server/config/env.js';
 
 const pdf=Buffer.from('%PDF-1.7\nInitial test file');
 const video=Buffer.concat([Buffer.from([0,0,0,24]),Buffer.from('ftypmp42recording')]);
@@ -41,6 +42,18 @@ const binary=(id:string,campo:string,name:string,payload:Buffer,session=cookie)=
 const importLink=(id:string,campo='diagnosticoLibro',url='https://docs.google.com/document/d/source-file/edit?resourcekey=resource-key',session=cookie)=>app.inject({method:'POST',url:`/api/proyectos/${id}/preparacion-inicial/documentos/importar`,headers:{cookie:session},payload:{campo,url}});
 
 describe('Archivos iniciales del Especialista',()=>{
+ it('omite archivos iniciales en desarrollo, permite reemplazarlos y rechaza la acción en producción',async()=>{
+  const p=await fixture(),saved=env.NODE_ENV;
+  const skip=(campo:string,session=cookie)=>app.inject({method:'POST',url:`/api/proyectos/${p.id}/preparacion-inicial/documentos/${campo}/omitir`,headers:{cookie:session},payload:{}});
+  try{
+   expect((await skip('minuta',otherCookie)).statusCode).toBe(403);
+   for(const document of INITIAL_PREPARATION_DOCUMENTS){const r=await skip(document.campo);expect(r.statusCode,r.body).toBe(200);expect(r.json().url).toContain('#panhouse-development-omitted');}
+   expect(upload).not.toHaveBeenCalled();expect(download).not.toHaveBeenCalled();
+   expect(await db.select().from(auditLogs).where(eq(auditLogs.accion,'PREPARACION_ARCHIVO_OMITIDO_DESARROLLO'))).toHaveLength(7);
+   const actual=await binary(p.id,'minuta','Minuta.pdf',pdf);expect(actual.statusCode,actual.body).toBe(200);expect(actual.json().url).toContain('/file/d/new-');
+   env.NODE_ENV='production';expect((await skip('cronograma')).statusCode).toBe(403);
+  }finally{env.NODE_ENV=saved;}
+ });
  it.each(INITIAL_PREPARATION_DOCUMENTS)('sube $label a ROOT y registra el archivo nuevo',async document=>{
   const p=await fixture();const isVideo=document.campo==='grabacion';
   const response=await binary(p.id,document.campo,isVideo?'Operativa.mp4':'Documento.pdf',isVideo?video:pdf);

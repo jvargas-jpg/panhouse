@@ -9,6 +9,7 @@ import { DIAS_HABILES_EDICION_CAPITULO } from './edicionSla.js';
 import { diaCaracas } from './atencionEspecialista.js';
 import type { EditorialIntervention } from '../../shared/editorialChief.js';
 import type { EditorWorkDetail } from '../../shared/editorOwn.js';
+import {allowEarlyMeetingCompletion} from './meetingCompletionPolicy.js';
 
 export type MiTrabajoTab = 'all' | 'today' | 'pending' | 'blocked' | 'inProgress' | 'feedback' | 'waiting' | 'completed';
 export interface MiTrabajoFiltros {
@@ -152,9 +153,9 @@ export async function obtenerDetalleMiTrabajo(id: string, editorId: string, ahor
   if (item.serviceCode === 'EF' && !item.chapter && item.interventionType === 'default') {
     const [sesiones, solicitudes] = await Promise.all([listarReunionesExtraccion(item.projectId), listarSolicitudesCambioSesion(item.projectId)]);
     if (sesiones.length) {
-      extraction = { sesiones: sesiones.map(s => {
+      extraction = { allowEarlyCompletion:allowEarlyMeetingCompletion(), sesiones: sesiones.map(s => {
         const solicitud = solicitudes.find(r => r.reunionId === s.id);
-        return { id: s.id, numero: s.numero, fechaHora: s.fechaHora?.toISOString() ?? null, duracionMinutos: s.duracionMinutos, realizada: s.realizada,
+        return { id: s.id, numero: s.numero, tipo: s.tipo, fechaHora: s.fechaHora?.toISOString() ?? null, duracionMinutos: s.duracionMinutos, realizada: s.realizada,
           meetUrl: s.meetUrl, videoUrl: s.videoUrl, notasGeminiUrl: s.notasGeminiUrl,
           // Pendiente de respuesta del Editor solo cuando la propuso el Autor; si la propuso el propio Editor, está esperando al Autor.
           solicitudCambio: solicitud && solicitud.solicitadoPor === 'autor' ? { id: solicitud.id, fechaHoraPropuesta: solicitud.fechaHoraPropuesta.toISOString(), motivo: solicitud.motivo } : null,

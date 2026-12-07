@@ -8,10 +8,10 @@ import type { ProjectDriveStorageProvider } from '../integrations/google-drive/p
 // lo demás de esa fase. Se busca/crea por appProperties, no por nombre:
 // withCorporateDrive ya serializa todas las operaciones de Drive con un
 // lock global, así que no hay carrera entre dos editores subiendo a la vez.
-export async function findOrCreateChapterInterviewFolder(storage: ProjectDriveStorageProvider, extraccionesFolderId: string, numero: number) {
-  const key = `CAPITULO_${numero}`;
+export async function findOrCreateChapterInterviewFolder(storage: ProjectDriveStorageProvider, extraccionesFolderId: string, numero: number, tipo: 'capitulo' | 'estructura' = 'capitulo') {
+  const key = tipo === 'estructura' ? 'ESTRUCTURA' : `CAPITULO_${numero}`;
   const existentes = await storage.listFolders({ parentFolderId: extraccionesFolderId });
   const encontrada = existentes.find(f => f.appProperties.key === key && !f.trashed);
   if (encontrada) return encontrada;
-  return storage.createFolder({ name: `Capítulo ${numero}`, parentFolderId: extraccionesFolderId, appProperties: { key } });
+  return storage.createFolder({ name: tipo === 'estructura' ? 'Estructura de capítulos' : `Capítulo ${numero}`, parentFolderId: extraccionesFolderId, appProperties: { key } });
 }

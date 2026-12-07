@@ -12,6 +12,8 @@ export interface GuideChapterProgress extends GuideProgress {
   chapter: number;
 }
 export interface GuidePath {
+  correctionExternal?:boolean;
+  editorialTracking?:import('./editorialAssets.js').EditorialTracking;
   timingActivityId?:string|null;
   id: string; label: string; state: GuideState; currentStep: string; instruction: string;
   responsible: string; waitingFor: string | null; requirements: GuideRequirement[];

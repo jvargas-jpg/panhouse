@@ -16,6 +16,7 @@ export interface ProjectDriveStorageProvider extends DriveStorageProvider {
   readAuthorRevision?(fileId:string,revisionId:string):Promise<Buffer>;
   uploadFile?(input:{name:string;mimeType:string;parentFolderId:string;content:Buffer|Readable;appProperties?:Record<string,string>}):Promise<StorageItem>;
   downloadFile?(input:{fileId:string;resourceKey?:string}):Promise<{name:string;mimeType:string;size?:number;content:Readable}>;
+  downloadPublicFile?(input:{fileId:string;resourceKey?:string}):Promise<{name:string;mimeType:string;size?:number;content:Readable}>;
   // Copia server-a-server dentro de Drive (sin bajar bytes por nuestro
   // backend) — para montar en la carpeta del proyecto un archivo que
   // alguien ya tiene en su propio Drive (p. ej. la grabación de Meet),

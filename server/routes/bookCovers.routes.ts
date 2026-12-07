@@ -1,0 +1,24 @@
+import type { FastifyInstance } from 'fastify';
+import type { Readable } from 'node:stream';
+import { z } from 'zod';
+import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
+import { AuthorPortalError, ensure, portalProject } from '../helpers/authorPortal.js';
+import { bookCoverStatus, currentBookCover, uploadBookCover } from '../helpers/bookCovers.js';
+import { servePrivateMedia } from '../helpers/privateMedia.js';
+import { CHAT_LIMITS } from '../../shared/messenger.js';
+import { env } from '../config/env.js';
+const params=z.object({id:z.string().uuid()});
+export async function bookCoversRoutes(app:FastifyInstance){
+ app.addHook('onRequest',requireAuth);app.addHook('onRequest',requireRole('especialista','jefe_area'));
+ app.addHook('onRequest',async(req,reply)=>{if(req.method==='POST'&&req.headers.origin&&req.headers.origin!==new URL(env.APP_FRONTEND_URL).origin)return reply.code(403).send({error:'Origen no autorizado'});if(req.realAdmin&&req.method==='POST')return reply.code(403).send({error:'Modo de consulta: no se pueden subir archivos'});});
+ app.setErrorHandler((error,req,reply)=>{if(error instanceof AuthorPortalError)return reply.code(error.status).send({error:error.message});if(error instanceof z.ZodError)return reply.code(400).send({error:'Revisa los datos de la portada'});req.log.error(error);return reply.code((error as {statusCode?:number}).statusCode??503).send({error:'No se pudo guardar la portada'});});
+ app.get('/:id/book-cover',async req=>bookCoverStatus(params.parse(req.params).id,req.user!));
+ app.get('/:id/book-cover/image',async(req,reply)=>{const id=params.parse(req.params).id;await portalProject(id,req.user!);const cover=await currentBookCover(id);ensure(cover,'Portada no disponible',404);return servePrivateMedia(req,reply,cover);});
+ await app.register(async binary=>{
+  binary.addContentTypeParser('application/octet-stream',(_req,payload,done)=>done(null,payload));
+  binary.post('/:id/book-cover',{bodyLimit:CHAT_LIMITS.image,onRequest:async(req,reply)=>{if(req.user!.rol!=='especialista')return reply.code(403).send({error:'Solo el Especialista asignado puede subir la portada'});await portalProject(params.parse(req.params).id,req.user!);}},async req=>{
+   if(req.headers['content-type']?.split(';')[0]!=='application/octet-stream')throw new AuthorPortalError(415,'Envía la imagen como contenido binario');
+   const q=z.object({name:z.string().min(1).max(250),mime:z.string().max(80)}).strict().parse(req.query);return uploadBookCover(params.parse(req.params).id,req.user!,req.body as Readable,q.name,q.mime);
+  });
+ });
+}

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/client.js';
-import { approvalArtifacts, approvalRequests, authorDocuments, capitulos, editorialBlockers, editorialDeliveries, notificaciones, pausas, projectDriveFolders, projectDriveWorkspaces, proyectos, reunionesExtraccion, reunionExtraccionSolicitudes, servicios, users, workItems } from '../db/schema/index.js';
+import { approvalArtifacts, approvalRequests, authorDocuments, editorialAssets, capitulos, editorialBlockers, editorialDeliveries, notificaciones, pausas, projectDriveFolders, projectDriveWorkspaces, proyectos, reunionesExtraccion, reunionExtraccionSolicitudes, servicios, users, workItems } from '../db/schema/index.js';
 import { withCorporateDrive, type CorporateDriveOperation } from '../modules/integrations/google-drive/corporate.js';
 import type { ProjectDriveStorageProvider } from '../modules/integrations/google-drive/provider.js';
 import type { EditorialReviewFile, EditorialReviewGuide, EditorialReviewMetadata, EditorialReviewResponse, EditorialReviewVersion, SubmitEditorialReview } from '../../shared/editorialReview.js';
@@ -14,21 +14,24 @@ import { diaCaracas } from './atencionEspecialista.js';
 import { sincronizarCapituloEditorial } from './editorialInterventions.js';
 import { crearWorkItemSiNoExiste } from './workItems.js';
 import { calcularFechaPautadaFeedbackCapitulo, calcularFechaPautadaFeedbackTripa } from './edicionSla.js';
+import {isPrivateEditorialFile,readEditorialPrivateFile,saveEditorialPrivateFile} from './editorialPrivateFiles.js';
+import {assertEditorialOwner,ensureEditorialFolder,kitReady,listEditorialAssets} from './editorialAssets.js';
+import {allowEarlyMeetingCompletion} from './meetingCompletionPolicy.js';
+import {editorialDriveUrl,readEditorialDriveSource} from './editorialFileSource.js';
+
+import {assertDevelopmentFileOmission} from './developmentFiles.js';
+import {isOmittedFileId,OMITTED_FILE_PREFIX,omittedFileUrl} from '../../shared/developmentFiles.js';
 
 const fileSchema=z.object({name:z.string().trim().min(1).max(180),contentBase64:z.string().min(4).max(28_000_000)}).strict();
-const titlesSchema=z.array(z.string().trim().min(2).max(200)).min(1).max(20).refine(t=>new Set(t.map(s=>s.toLocaleLowerCase())).size===t.length,'No repitas los títulos propuestos');
-export const submitEditorialReviewSchema=z.object({kind:z.enum(['chapter','manuscript','titles']),chapterNumber:z.number().int().min(1).max(200).optional(),expectedVersion:z.number().int().min(0),requestKey:z.string().uuid(),file:fileSchema.optional(),proposedTitles:titlesSchema.optional(),chaptersConfirmed:z.boolean().optional()}).strict();
-export const editorialDecisionSchema=z.object({decision:z.enum(['approved','changes_requested']),feedback:z.string().trim().max(20000).optional(),selectedTitle:z.string().trim().max(200).optional(),file:fileSchema.optional()}).strict();
+const titlesSchema=z.array(z.string().trim().min(2).max(200)).min(1).max(5).refine(t=>new Set(t.map(s=>s.toLocaleLowerCase())).size===t.length,'No repitas los títulos propuestos');
+export const submitEditorialReviewSchema=z.object({kind:z.enum(['chapter','manuscript','titles']),chapterNumber:z.number().int().min(1).max(200).optional(),expectedVersion:z.number().int().min(0),requestKey:z.string().uuid(),file:fileSchema.optional(),driveUrl:editorialDriveUrl.optional(),omitUpload:z.literal(true).optional(),proposedTitles:titlesSchema.optional(),chaptersConfirmed:z.boolean().optional()}).strict().refine(v=>v.kind==='titles'?!v.file&&!v.driveUrl&&!v.omitUpload:[v.file,v.driveUrl,v.omitUpload].filter(Boolean).length===1,'Selecciona un archivo o un enlace de Drive');
+export const editorialDecisionSchema=z.object({decision:z.enum(['approved','changes_requested']),feedback:z.string().trim().max(20000).optional(),selectedTitle:z.string().trim().max(200).optional(),file:fileSchema.optional(),driveUrl:editorialDriveUrl.optional(),omitUpload:z.literal(true).optional()}).strict().refine(v=>[v.file,v.driveUrl,v.omitUpload].filter(Boolean).length<=1,'Selecciona un archivo o un enlace de Drive');
 type ReviewRow=typeof approvalRequests.$inferSelect;
 
 async function editorProject(projectId:string,actor:AuthenticatedUser,client:typeof db|Tx=db,lock=false){
-  ensure(actor.rol==='editor','Esta acción corresponde al Editor asignado',403);
-  const query=client.select().from(proyectos).where(eq(proyectos.id,projectId));
-  const [p]=await(lock?query.for('update'):query);
-  ensure(p&&p.editorId===actor.id,'Proyecto no encontrado o asignado a otro Editor',404);
-  return p;
+  return assertEditorialOwner(projectId,actor,client,lock);
 }
-async function projectBlocked(p:typeof proyectos.$inferSelect,client:typeof db|Tx){
+export async function projectBlocked(p:typeof proyectos.$inferSelect,client:typeof db|Tx){
   if(['retirado','culminado','stand_by','pausado'].includes(p.estado))return 'El proyecto está cerrado o en pausa.';
   const [pause]=await client.select({id:pausas.id}).from(pausas).where(and(eq(pausas.proyectoId,p.id),sql`${pausas.fechaInicio}<=now()`,sql`(${pausas.fechaFin} IS NULL OR ${pausas.fechaFin}>now())`));
   if(pause)return 'El proyecto está en pausa.';
@@ -43,14 +46,15 @@ function latest(rows:ReviewRow[],kind:EditorialReviewMetadata['kind'],number?:nu
 }
 async function chapterNumbers(projectId:string,client:typeof db|Tx){
   const chapters=await client.select({number:capitulos.numero}).from(capitulos).where(eq(capitulos.proyectoId,projectId));
-  const sessions=await client.select({number:reunionesExtraccion.numero}).from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId,projectId));
+  const sessions=await client.select({number:reunionesExtraccion.numero}).from(reunionesExtraccion).where(and(eq(reunionesExtraccion.proyectoId,projectId),eq(reunionesExtraccion.tipo,'capitulo')));
   return [...new Set([...chapters,...sessions].map(c=>c.number))].sort((a,b)=>a-b);
 }
 async function interviewsReady(p:typeof proyectos.$inferSelect,client:typeof db|Tx){
   const [service]=await client.select({code:servicios.codigo}).from(servicios).where(eq(servicios.id,p.servicioId));
   if(service?.code!=='EF')return true;
   const sessions=await client.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId,p.id));
-  return sessions.length>0&&sessions.every(s=>s.realizada&&s.videoUrl&&s.notasGeminiUrl);
+  const assets=await client.select({slot:editorialAssets.slot}).from(editorialAssets).where(eq(editorialAssets.projectId,p.id));
+  return sessions.some(s=>s.tipo==='capitulo')&&sessions.every(s=>s.realizada&&s.videoUrl&&s.notasGeminiUrl)&&(!sessions.some(s=>s.tipo==='estructura')||assets.some(a=>a.slot==='structure_proposal'));
 }
 export async function getEditorialReviewGuide(projectId:string,actor:AuthenticatedUser):Promise<EditorialReviewGuide>{
   const p=await editorProject(projectId,actor),rows=await reviews(projectId);
@@ -64,24 +68,40 @@ export async function getEditorialReviewGuide(projectId:string,actor:Authenticat
   const numbers=await chapterNumbers(projectId,db);
   const chapters=numbers.map(number=>({number,latest:snapshot(latest(rows,'chapter',number)),history:snapshots.filter(r=>r.metadata.kind==='chapter'&&r.metadata.chapterNumber===number).sort((a,b)=>b.metadata.version-a.metadata.version)}));
   const manuscript=snapshot(latest(rows,'manuscript')),titles=snapshot(latest(rows,'titles'));
-  const ready=await interviewsReady(p,db),allApproved=chapters.length>0&&chapters.every(c=>c.latest?.status==='approved');
+  const ready=await interviewsReady(p,db),allApproved=chapters.length>0&&chapters.every(c=>c.latest?.status==='approved'),assets=await listEditorialAssets(projectId),kitComplete=await kitReady(projectId);
   const [account]=await db.select({id:users.id}).from(users).where(and(eq(users.autorId,p.autorId),eq(users.rol,'autor'),eq(users.activo,true)));
   const [service]=await db.select({code:servicios.codigo}).from(servicios).where(eq(servicios.id,p.servicioId));
   const authors=await db.execute<{names:string}>(sql`SELECT string_agg(a.nombre, ', ' ORDER BY a.nombre) names FROM autores a WHERE a.id=${p.autorId} OR a.id IN (SELECT autor_id FROM proyectos_autores WHERE proyecto_id=${p.id})`);
   const sessions=await db.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId,p.id)).orderBy(reunionesExtraccion.numero);
   const changes=await db.select().from(reunionExtraccionSolicitudes).where(and(eq(reunionExtraccionSolicitudes.proyectoId,p.id),eq(reunionExtraccionSolicitudes.estado,'pendiente')));
   return {projectId,title:p.tituloDefinitivo??p.titulo??'Proyecto editorial',authors:authors.rows[0]?.names??p.codigo,serviceCode:service?.code??'',
-    currentStep:!ready?'interviews':!allApproved?'chapters':manuscript?.status!=='approved'?'manuscript':titles?.status!=='approved'?'titles':'complete',
+    currentStep:!ready?'interviews':!allApproved?'chapters':!kitComplete?'kit':!manuscript&&!p.audiocapitulosContinuadoEn?'audio':manuscript?.status!=='approved'?'manuscript':titles?.status!=='approved'?'titles':'complete',
     blockedReason:await projectBlocked(p,db),authorHasAccount:!!account,chapters,manuscript,titles,history:snapshots,selectedTitle:titles?.response?.selectedTitle??null,
-    extraction:service?.code==='EF'&&sessions.length?{sesiones:sessions.map(s=>{
+    assets:assets.map(a=>({...a,omitUpload:isOmittedFileId(a.driveFileId),url:isOmittedFileId(a.driveFileId)?omittedFileUrl(a.driveFileId.slice(OMITTED_FILE_PREFIX.length)):`https://drive.google.com/file/d/${a.driveFileId}/view`,createdAt:a.createdAt.toISOString()})),kitComplete,audioStepContinuedAt:p.audiocapitulosContinuadoEn?.toISOString()??null,
+    extraction:service?.code==='EF'&&sessions.length?{allowEarlyCompletion:allowEarlyMeetingCompletion(),sesiones:sessions.sort((a,b)=>Number(b.tipo==='estructura')-Number(a.tipo==='estructura')||a.numero-b.numero).map(s=>{
       const c=changes.find(c=>c.reunionId===s.id);
-      return {id:s.id,numero:s.numero,fechaHora:s.fechaHora?.toISOString()??null,duracionMinutos:s.duracionMinutos,realizada:s.realizada,meetUrl:s.meetUrl,videoUrl:s.videoUrl,notasGeminiUrl:s.notasGeminiUrl,
+      return {id:s.id,numero:s.numero,tipo:s.tipo,fechaHora:s.fechaHora?.toISOString()??null,duracionMinutos:s.duracionMinutos,realizada:s.realizada,meetUrl:s.meetUrl,videoUrl:s.videoUrl,notasGeminiUrl:s.notasGeminiUrl,
         solicitudCambio:c?.solicitadoPor==='autor'?{id:c.id,fechaHoraPropuesta:c.fechaHoraPropuesta.toISOString(),motivo:c.motivo}:null,
         solicitudCambioPropia:c?.solicitadoPor==='editor'?{id:c.id,fechaHoraPropuesta:c.fechaHoraPropuesta.toISOString()}:null};
     })}:undefined};
 }
 
-function decodeFile(file:EditorialReviewFile){
+export async function continueEditorialAudio(projectId:string,actor:AuthenticatedUser){
+ return db.transaction(async tx=>{
+  const p=await editorProject(projectId,actor,tx,true),blocked=await projectBlocked(p,tx);
+  ensure(!blocked,blocked??'El proyecto no está disponible');
+  const numbers=await chapterNumbers(projectId,tx),rows=await reviews(projectId,tx);
+  ensure(numbers.length>0&&numbers.every(number=>latest(rows,'chapter',number)?.status==='approved'),'Completa la aprobación de los capítulos antes de continuar');
+  ensure(await kitReady(projectId,tx),'Completa el kit editorial antes de continuar');
+  if(!p.audiocapitulosContinuadoEn){
+   await tx.update(proyectos).set({audiocapitulosContinuadoEn:new Date()}).where(eq(proyectos.id,projectId));
+   await portalAudit(tx,actor.id,projectId,'EDICION_AUDIOCAPITULOS_CONTINUADO',projectId,{});
+  }
+  return {ok:true};
+ });
+}
+
+export function decodeFile(file:EditorialReviewFile){
   const ext=file.name.split('.').pop()?.toLowerCase();
   const mimeType=ext?({pdf:'application/pdf',doc:'application/msword',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'} as Record<string,string>)[ext]:undefined;
   ensure(mimeType&&!/[\x00-\x1f]/.test(file.name),'Selecciona un documento Word o PDF',400);
@@ -96,7 +116,7 @@ async function reviewFolder(storage:ProjectDriveStorageProvider,editingId:string
     const existing=(await storage.listFolders({parentFolderId:parent})).find(f=>!f.trashed&&f.appProperties.panhouseEditorialReview===folderKey);
     return existing??storage.createFolder({name:folderName,parentFolderId:parent,appProperties:{panhouseEditorialReview:folderKey}});
   };
-  const root=await ensureFolder(editingId,key,name);
+  const root=await ensureEditorialFolder(storage,editingId,key,name);
   return number===undefined?root:ensureFolder(root.providerFileId,`chapter_${number}`,`Capítulo ${number}`);
 }
 async function editingFolder(tx:Tx,p:typeof proyectos.$inferSelect,integrationId:string,contextId:string){
@@ -126,9 +146,10 @@ async function createReview(tx:Tx,p:typeof proyectos.$inferSelect,workItemId:str
 }
 export async function submitEditorialReview(projectId:string,input:SubmitEditorialReview,actor:AuthenticatedUser,operate:CorporateDriveOperation=withCorporateDrive){
   input=submitEditorialReviewSchema.parse(input);
+  if(input.omitUpload)assertDevelopmentFileOmission();
   await editorProject(projectId,actor);
-  const decoded=input.kind==='titles'?null:decodeFile(input.file??{name:'',contentBase64:''});
-  if(input.kind!=='chapter')titlesSchema.parse(input.proposedTitles);
+  if(input.file)decodeFile(input.file);
+  if(input.kind==='titles')titlesSchema.parse(input.proposedTitles);
   return operate(async({integration,storage})=>db.transaction(async tx=>{
     const p=await editorProject(projectId,actor,tx,true);
     const rows=await reviews(projectId,tx),repeated=rows.find(r=>r.editorialReview?.requestKey===input.requestKey);
@@ -161,7 +182,7 @@ export async function submitEditorialReview(projectId:string,input:SubmitEditori
     }else{
       const numbers=await chapterNumbers(p.id,tx);
       ensure(numbers.length>0&&numbers.every(n=>latest(rows,'chapter',n)?.status==='approved'),'Todos los capítulos deben estar aprobados por el Autor');
-      if(input.kind==='manuscript')ensure(input.chaptersConfirmed===true,'Confirma que la tripa incluye todos los capítulos aprobados',400);
+      if(input.kind==='manuscript'){ensure(input.chaptersConfirmed===true,'Confirma que la tripa incluye todos los capítulos aprobados',400);ensure(await kitReady(p.id,tx),'Completa el kit editorial y los preliminares antes de enviar la tripa');}
       else ensure(latest(rows,'manuscript')?.status==='approved','El Autor debe aprobar la tripa completa antes de elegir el título');
       workItemId=await crearWorkItemSiNoExiste(tx,{proyectoId:p.id,tipo:'edicion',businessKey:'tripa_completa'});originId=workItemId;
     }
@@ -169,48 +190,87 @@ export async function submitEditorialReview(projectId:string,input:SubmitEditori
     ensure(!work?.gateBloqueante||work.gateBloqueante==='ESPERANDO_AUTOR','Resuelve el bloqueo editorial antes de enviar al Autor');
     ensure(!rows.some(r=>r.originWorkItemId===workItemId&&r.status==='pending'),'Ya existe una revisión pendiente del Autor');
     const version=(current?.editorialReview?.version??0)+1;
+    const decoded=input.kind==='titles'||input.omitUpload?null:decodeFile(input.file??await readEditorialDriveSource(input.driveUrl!,storage));
     let documentId:string|undefined;
+    if(input.omitUpload){
+      const applied=input.kind==='chapter'&&current?.status==='changes_requested';
+      if(input.kind==='chapter')await reviewFolder(storage,editingId,applied?'chapter_feedback_applied':'chapter_edited',applied?'Capítulos con feedback aplicado':'Capítulos editados',input.chapterNumber);
+      else await manuscriptFolder(tx,p.id,storage,editingId);
+      await portalAudit(tx,actor.id,p.id,'EDICION_DOCUMENTO_OMITIDO_DESARROLLO',workItemId,{kind:input.kind,version});
+    }
     if(decoded){
       ensure(storage.uploadFile&&storage.pinAuthorRevision,'Drive no permite guardar y conservar esta versión');
-      const folder=input.kind==='chapter'?await reviewFolder(storage,editingId,'chapter_drafts','Caps para corregir',input.chapterNumber):await manuscriptFolder(tx,p.id,storage,editingId);
+      const applied=input.kind==='chapter'&&current?.status==='changes_requested';
       const name=`${input.kind==='chapter'?`Capítulo ${input.chapterNumber}`:'Tripa completa'} v${version}.${decoded.ext}`;
-      const file=await storage.uploadFile({name,mimeType:decoded.mimeType,parentFolderId:folder.providerFileId,content:decoded.content});
-      const revision=await storage.pinAuthorRevision(file.providerFileId);
-      const [document]=await tx.insert(authorDocuments).values({projectId:p.id,authorId:p.autorId,title:name,version:`v${version}`,driveFileId:file.providerFileId,...revision,sharedBy:actor.id}).returning();
+      const stored=input.kind==='manuscript'?{...await saveEditorialPrivateFile(decoded.content),mimeType:decoded.mimeType}:await(async()=>{
+        const folder=await reviewFolder(storage,editingId,applied?'chapter_feedback_applied':'chapter_edited',applied?'Capítulos con feedback aplicado':'Capítulos editados',input.chapterNumber);
+        const file=await storage.uploadFile!({name,mimeType:decoded.mimeType,parentFolderId:folder.providerFileId,content:decoded.content});
+        return {driveFileId:file.providerFileId,...await storage.pinAuthorRevision!(file.providerFileId)};
+      })();
+      const [document]=await tx.insert(authorDocuments).values({projectId:p.id,authorId:p.autorId,title:name,version:`v${version}`,...stored,sharedBy:actor.id}).returning();
       documentId=document!.id;
-      await tx.insert(editorialDeliveries).values({projectId:p.id,workItemId,submittedBy:actor.id,driveFileId:file.providerFileId,driveUrl:`https://drive.google.com/file/d/${file.providerFileId}/view`,observaciones:`${name} enviado al Autor`});
+      if(input.kind==='chapter')await tx.insert(editorialDeliveries).values({projectId:p.id,workItemId,submittedBy:actor.id,driveFileId:stored.driveFileId,driveUrl:`https://drive.google.com/file/d/${stored.driveFileId}/view`,observaciones:`${name}${applied?' · Feedback aplicado':''} enviado al Autor`});
     }
-    const review=await createReview(tx,p,workItemId,originId,{kind:input.kind,version,requestKey:input.requestKey,...(input.kind==='chapter'?{chapterNumber:input.chapterNumber}:{}),...(input.proposedTitles?{proposedTitles:input.proposedTitles}:{})},actor.id,current?.id,documentId);
+    const review=await createReview(tx,p,workItemId,originId,{kind:input.kind,version,requestKey:input.requestKey,...(input.omitUpload?{omitUpload:true as const}:{}),...(input.kind==='chapter'?{chapterNumber:input.chapterNumber}:{}),...(input.proposedTitles?{proposedTitles:input.proposedTitles}:{})},actor.id,current?.id,documentId);
     return {id:review.id,version};
   }));
 }
 
 export async function decideEditorialReview(id:string,input:z.infer<typeof editorialDecisionSchema>,actor:AuthenticatedUser,operate:CorporateDriveOperation=withCorporateDrive){
   input=editorialDecisionSchema.parse(input);
+  if(input.omitUpload)assertDevelopmentFileOmission();
   const [initial]=await db.select().from(approvalRequests).where(eq(approvalRequests.id,id));ensure(initial?.editorialReview,'Revisión editorial no encontrada',404);
   await portalProject(initial.projectId,actor);ensure(actor.rol==='autor'&&initial.authorId===actor.autorId,'Revisión no encontrada',404);
   ensure(initial.status==='pending','Esta decisión ya está registrada');
   const metadata=initial.editorialReview;
   ensure(metadata.kind==='titles'||!input.selectedTitle,'La elección de título corresponde a la revisión de títulos',400);
-  if(input.decision==='approved')ensure(!input.file,'Aprueba el documento o sube comentarios, no ambas acciones',400);
+  if(input.decision==='approved')ensure(!input.file&&!input.driveUrl&&!input.omitUpload,'Aprueba el documento o sube comentarios, no ambas acciones',400);
   if(metadata.kind==='titles'){
-    ensure(!input.file,'Los títulos se responden eligiendo una propuesta o con un comentario',400);
+    ensure(!input.file&&!input.driveUrl&&!input.omitUpload,'Los títulos se responden eligiendo una propuesta o con un comentario',400);
     if(input.decision==='approved')ensure(input.selectedTitle&&metadata.proposedTitles?.includes(input.selectedTitle),'Elige uno de los títulos propuestos',400);
-  }else if(input.decision==='changes_requested')ensure(input.file,'Sube el documento con tus comentarios antes de enviarlo al Editor',400);
-  const response:EditorialReviewResponse={...(input.selectedTitle?{selectedTitle:input.selectedTitle}:{})};
-  if(!input.file)return decideApproval(id,{decision:input.decision,feedback:input.feedback,editorialResponse:response},actor);
-  const decoded=decodeFile(input.file);
+  }else if(input.decision==='changes_requested')ensure(input.file||input.driveUrl||input.omitUpload,'Sube el documento con tus comentarios antes de enviarlo al Editor',400);
+  const response:EditorialReviewResponse={...(input.omitUpload?{omitUpload:true as const}:{}),...(input.selectedTitle?{selectedTitle:input.selectedTitle}:{})};
+  if(metadata.kind==='manuscript')return operate(async({integration,storage})=>db.transaction(async tx=>{
+    const p=await portalProject(initial.projectId,actor,tx,true);
+    const [current]=await tx.select().from(approvalRequests).where(eq(approvalRequests.id,id));ensure(current?.status==='pending','Esta decisión ya está registrada');
+    ensure(!await projectBlocked(p,tx),'El proyecto está bloqueado o en pausa');
+    if(input.file||input.driveUrl){
+      const decoded=decodeFile(input.file??await readEditorialDriveSource(input.driveUrl!,storage)),stored=await saveEditorialPrivateFile(decoded.content);
+      response.feedbackFile={id:stored.driveFileId,revisionId:stored.revisionId,mimeType:decoded.mimeType,name:`Tripa completa v${metadata.version} con feedback.${decoded.ext}`,url:''};
+    }
+    if(input.decision==='approved'&&metadata.omitUpload){
+      assertDevelopmentFileOmission();
+      const editingId=await editingFolder(tx,p,integration.id,integration.storageContextId);
+      await manuscriptFolder(tx,p.id,storage,editingId);
+      await portalAudit(tx,actor.id,p.id,'EDICION_TRIPA_APROBADA_SIN_ARCHIVO_DESARROLLO',id,{});
+    }else if(input.decision==='approved'){
+      const [source]=await tx.select({d:authorDocuments}).from(approvalArtifacts).innerJoin(authorDocuments,eq(authorDocuments.id,approvalArtifacts.documentId)).where(eq(approvalArtifacts.approvalId,id));ensure(source,'Documento no encontrado');
+      const bytes=isPrivateEditorialFile(source.d.driveFileId)?await readEditorialPrivateFile(source.d.driveFileId):await storage.readAuthorRevision!(source.d.driveFileId,source.d.revisionId);
+      const editingId=await editingFolder(tx,p,integration.id,integration.storageContextId),folder=await manuscriptFolder(tx,p.id,storage,editingId);
+      ensure(storage.uploadFile,'Drive no permite guardar la tripa aprobada');
+      const file=await storage.uploadFile({name:source.d.title.replace(/(\.[^.]+)$/,' aprobada$1'),mimeType:source.d.mimeType,parentFolderId:folder.providerFileId,content:bytes});
+      await tx.insert(editorialDeliveries).values({projectId:p.id,workItemId:current.originWorkItemId,submittedBy:current.requestedBy,driveFileId:file.providerFileId,driveUrl:`https://drive.google.com/file/d/${file.providerFileId}/view`,observaciones:`Tripa completa v${metadata.version} aprobada por el Autor`});
+      await tx.update(proyectos).set({manuscritoUrl:`https://drive.google.com/file/d/${file.providerFileId}/view`}).where(eq(proyectos.id,p.id));
+    }
+    return decideApproval(id,{decision:input.decision,feedback:input.feedback,editorialResponse:response},actor,tx);
+  }));
+  if(!input.file&&!input.driveUrl&&!input.omitUpload)return decideApproval(id,{decision:input.decision,feedback:input.feedback,editorialResponse:response},actor);
   return operate(async({integration,storage})=>db.transaction(async tx=>{
     const p=await portalProject(initial.projectId,actor,tx,true);
     const [current]=await tx.select().from(approvalRequests).where(eq(approvalRequests.id,id));ensure(current?.status==='pending','Esta decisión ya está registrada');
     ensure(!await projectBlocked(p,tx),'El proyecto está bloqueado o en pausa');
+    const decoded=input.omitUpload?null:decodeFile(input.file??await readEditorialDriveSource(input.driveUrl!,storage));
     const editingId=await editingFolder(tx,p,integration.id,integration.storageContextId);
-    ensure(storage.uploadFile&&storage.pinAuthorRevision,'Drive no permite guardar esta revisión');
+    if(!input.omitUpload)ensure(storage.uploadFile&&storage.pinAuthorRevision,'Drive no permite guardar esta revisión');
     const chapter=metadata.kind==='chapter';
-    const folder=chapter?await reviewFolder(storage,editingId,'chapter_feedback','Caps con feedback',metadata.chapterNumber):await manuscriptFolder(tx,p.id,storage,editingId,true);
+    const folder=chapter?await reviewFolder(storage,editingId,'chapter_feedback','Capítulos con feedback',metadata.chapterNumber):await manuscriptFolder(tx,p.id,storage,editingId,true);
+    if(!decoded){
+      await portalAudit(tx,actor.id,p.id,'EDICION_FEEDBACK_OMITIDO_DESARROLLO',id,{});
+      return decideApproval(id,{decision:input.decision,feedback:input.feedback,editorialResponse:response},actor,tx);
+    }
     const name=`${chapter?`Capítulo ${metadata.chapterNumber}`:'Tripa completa'} v${metadata.version} con feedback.${decoded.ext}`;
-    const file=await storage.uploadFile({name,mimeType:decoded.mimeType,parentFolderId:folder.providerFileId,content:decoded.content});
-    const revision=await storage.pinAuthorRevision(file.providerFileId);
+    const file=await storage.uploadFile!({name,mimeType:decoded.mimeType,parentFolderId:folder.providerFileId,content:decoded.content});
+    const revision=await storage.pinAuthorRevision!(file.providerFileId);
     response.feedbackFile={id:file.providerFileId,name,url:`https://drive.google.com/file/d/${file.providerFileId}/view`,mimeType:revision.mimeType,revisionId:revision.revisionId};
     return decideApproval(id,{decision:input.decision,feedback:input.feedback,editorialResponse:response},actor,tx);
   }));
@@ -228,9 +288,6 @@ export async function applyEditorialReviewDecision(tx:Tx,r:ReviewRow,p:typeof pr
       await tx.update(workItems).set({estado:'en_progreso'}).where(and(eq(workItems.id,nextId),eq(workItems.estado,'pendiente')));
     }
   }
-  if(metadata.kind==='manuscript'&&approved){
-    await createReview(tx,p,r.originWorkItemId,r.originWorkItemId,{kind:'titles',version:1,requestKey:randomUUID(),proposedTitles:metadata.proposedTitles},r.requestedBy);
-  }
   if(metadata.kind==='titles'&&approved){
     ensure(r.editorialResponse?.selectedTitle&&metadata.proposedTitles?.includes(r.editorialResponse.selectedTitle),'Elige un título propuesto',400);
     await tx.update(proyectos).set({tituloDefinitivo:r.editorialResponse.selectedTitle}).where(eq(proyectos.id,p.id));
@@ -238,7 +295,7 @@ export async function applyEditorialReviewDecision(tx:Tx,r:ReviewRow,p:typeof pr
     await tx.update(workItems).set({estado:'completado',gateBloqueante:null,fechaFinReal:diaCaracas(new Date())}).where(and(eq(workItems.proyectoId,p.id),eq(workItems.tipo,'edicion'),eq(workItems.businessKey,'default')));
   }
   if(p.editorId)await tx.insert(notificaciones).values({proyectoId:p.id,rolDestino:'editor',usuarioDestinoId:p.editorId,
-    mensaje:approved?`El Autor aprobó ${r.title}.${metadata.kind==='manuscript'?' Ahora está eligiendo el título.':''}`:metadata.kind==='titles'?'El Autor no aprobó los títulos. Envía nuevas propuestas.':`Tienes feedback del Autor para ${r.title}. Descarga sus comentarios y sube la siguiente versión.`,
+    mensaje:approved?`El Autor aprobó ${r.title}.${metadata.kind==='manuscript'?' Envía entre 1 y 5 propuestas de título.':''}`:metadata.kind==='titles'?'El Autor no aprobó ningún título. Envía nuevas propuestas.':`Tienes feedback del Autor para ${r.title}. Descarga sus comentarios y sube la siguiente versión.`,
     targetPath:`/?vista=mi-trabajo&guideProject=${p.id}`});
 }
 
@@ -252,7 +309,7 @@ export async function editorialReviewContent(projectId:string,reviewId:string,fe
     const [document]=await db.select({d:authorDocuments}).from(approvalArtifacts).innerJoin(authorDocuments,eq(authorDocuments.id,approvalArtifacts.documentId)).where(and(eq(approvalArtifacts.approvalId,reviewId),isNull(authorDocuments.revokedAt)));
     ensure(document,'Documento no encontrado',404);file=document.d;
   }
-  const content=await withCorporateDrive(async({storage})=>{ensure(storage.readAuthorRevision,'La revisión no está disponible');return storage.readAuthorRevision(file.driveFileId,file.revisionId);});
+  const content=isPrivateEditorialFile(file.driveFileId)?await readEditorialPrivateFile(file.driveFileId):await withCorporateDrive(async({storage})=>{ensure(storage.readAuthorRevision,'La revisión no está disponible');return storage.readAuthorRevision(file.driveFileId,file.revisionId);});
   await editorProject(projectId,actor);
   return {content,mimeType:file.mimeType,name:file.title};
 }

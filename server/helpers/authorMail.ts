@@ -7,16 +7,17 @@ import { authorNotice, authorProjects, ensure, portalAudit, portalProject } from
 import type { AuthenticatedUser } from './session.js';
 import { obtenerEspecialistaActual } from './carga.js';
 import { diaCaracas } from './atencionEspecialista.js';
+import {correctionContractMailTemplate} from './correctionContractMail.js';
 const escape=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 export function authorMailTemplate(message:string,url:string){return `<div style="font-family:Arial,sans-serif;color:#182c45;max-width:600px;margin:auto"><div style="background:#14263e;color:white;padding:24px;font-weight:bold">PanHouse · Casa Editorial</div><div style="padding:28px"><h2>Tu proyecto editorial</h2><p>${escape(message)}</p><p><a style="display:inline-block;background:#b18d45;color:white;padding:14px 20px;text-decoration:none;border-radius:6px" href="${escape(url)}">Abrir PanHouse</a></p><p>Las decisiones se registran dentro de tu portal.</p></div></div>`;}
-export async function deliverAuthorMail(){
+export async function deliverAuthorMail(onlyKey?:string){
   if(!process.env.SMTP_URL||!process.env.MAIL_FROM)return {configured:false};
   const transport=nodemailer.createTransport(process.env.SMTP_URL);
   // Claim one row with SKIP LOCKED; other workers cannot duplicate it. SMTP
   // lacks exactly-once delivery: stable Message-ID assists provider deduplication.
   let sent=0;
-  for(let i=0;i<20;i++)await db.transaction(async tx=>{
-    const [mail]=await tx.select().from(authorMailOutbox).where(and(isNull(authorMailOutbox.sentAt),lte(authorMailOutbox.nextAttemptAt,new Date()))).orderBy(authorMailOutbox.createdAt).limit(1).for('update',{skipLocked:true});if(!mail)return;
+  for(let i=0;i<(onlyKey?1:20);i++)await db.transaction(async tx=>{
+    const [mail]=await tx.select().from(authorMailOutbox).where(and(isNull(authorMailOutbox.sentAt),lte(authorMailOutbox.nextAttemptAt,new Date()),onlyKey?eq(authorMailOutbox.key,onlyKey):undefined)).orderBy(authorMailOutbox.createdAt).limit(1).for('update',{skipLocked:true});if(!mail)return;
     if(mail.key.startsWith('initial-meeting:')&&mail.projectId){
       const [meeting]=await tx.select().from(preparacionesProyecto).where(eq(preparacionesProyecto.proyectoId,mail.projectId));
       if(!meeting?.reunionOperativaEnviadaEn||!meeting.reunionOperativaMeetUrl||meeting.primerContactoEn||meeting.reunionOperativaRealizada){await tx.delete(authorMailOutbox).where(eq(authorMailOutbox.id,mail.id));return;}
@@ -25,7 +26,7 @@ export async function deliverAuthorMail(){
     if(!u.activo&&!mail.key.startsWith('credential:')){await tx.update(authorMailOutbox).set({nextAttemptAt:new Date(Date.now()+3600000)}).where(eq(authorMailOutbox.id,mail.id));return;}
     try{
       const url=new URL(mail.path,env.APP_FRONTEND_URL).href;
-      await transport.sendMail({from:process.env.MAIL_FROM,to:mail.to??u.email,subject:mail.subject,text:mail.message+'\n\n'+url,html:authorMailTemplate(mail.message,url),messageId:`<${mail.id}@panhouse.local>`});
+      await transport.sendMail({from:process.env.MAIL_FROM,to:mail.to??u.email,subject:mail.subject,text:mail.message+'\n\n'+url,html:mail.key.startsWith('correction-contract:')?correctionContractMailTemplate(mail.message,url):authorMailTemplate(mail.message,url),messageId:`<${mail.id}@panhouse.local>`});
       await tx.update(authorMailOutbox).set({sentAt:new Date(),path:mail.key.startsWith('credential:')?'/login':mail.path}).where(eq(authorMailOutbox.id,mail.id));
       await portalAudit(tx,null,mail.projectId,'AUTOR_CORREO_ENVIADO',mail.id);sent++;
     }catch{await tx.update(authorMailOutbox).set({nextAttemptAt:new Date(Date.now()+15*60000)}).where(eq(authorMailOutbox.id,mail.id));}

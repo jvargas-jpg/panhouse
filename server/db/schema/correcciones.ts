@@ -86,6 +86,7 @@ export const correcciones = pgTable('correcciones', {
   // storage real, acá solo el enlace (mismo criterio que manuscritoUrl,
   // fichaDisenoPropuestas.enlace, pagos.comprobanteUrl).
   controlCambiosUrl: text('control_cambios_url'),
+  corregidoUrl: text('corregido_url'),
   informeTecnicoUrl: text('informe_tecnico_url'),
 
   // Columna "Resultados de la corrección" (hoja "Resultados corrección"):

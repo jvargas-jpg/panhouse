@@ -1,7 +1,7 @@
 import type { WorkspaceFolderPlan } from '../../db/schema/projectDriveWorkspaces.js';
 import { WorkspaceError } from './errors.js';
 
-export const WORKSPACE_TEMPLATE_VERSION='specialist-manual-2026-v1';
+export const WORKSPACE_TEMPLATE_VERSION='editorial-workflow-2026-v2';
 export function driveName(value:string,max=180) {
   const normalized=value.normalize('NFC').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/[/\\]/g,' - ').replace(/\s+/g,' ').trim();
   if(!normalized)throw new WorkspaceError('INVALID_NAME',409,'El proyecto necesita un nombre de autor válido.');
@@ -21,11 +21,11 @@ export function resolveWorkspaceTemplate(input:{serviceCode:string;crudoSubtype:
     plan.push({key:folderKey,parentKey,displayName:driveName(`${label} – ${author}`),templatePath:(parent.templatePath==='/'?'':parent.templatePath+'/')+label});
   };
   if(key!=='SE') {
-    add('EDITING','Edición');add('EDITING_OUTPUT','Editado','EDITING');
-    add('EDITING_FEEDBACK','Con feedback','EDITING_OUTPUT');add('EDITING_FEEDBACK_APPLIED','Con feedback aplicado','EDITING_OUTPUT');
+    add('EDITING','Edición');add('EDITING_OUTPUT',key==='EF'?'Capítulos editados':'Editado','EDITING');
+    add('EDITING_FEEDBACK',key==='EF'?'Capítulos con feedback':'Con feedback',key==='EF'?'EDITING':'EDITING_OUTPUT');add('EDITING_FEEDBACK_APPLIED',key==='EF'?'Capítulos con feedback aplicado':'Con feedback aplicado',key==='EF'?'EDITING':'EDITING_OUTPUT');
     if(key==='EF')add('CONTENT_EXTRACTIONS','Extracciones de contenido','EDITING');else add('EDITING_INPUT','Para editar','EDITING');
-    add('FULL_MANUSCRIPT','Tripa completa','EDITING');add('FULL_MANUSCRIPT_FEEDBACK','Con feedback','FULL_MANUSCRIPT');add('FULL_MANUSCRIPT_FEEDBACK_APPLIED','Con feedback aplicado','FULL_MANUSCRIPT');
-    add('EDITORIAL_KIT','Kit editorial','EDITING');add('EDITORIAL_KIT_FEEDBACK','Con feedback','EDITORIAL_KIT');add('EDITORIAL_KIT_FEEDBACK_APPLIED','Con feedback aplicado','EDITORIAL_KIT');
+    add('FULL_MANUSCRIPT','Tripa completa','EDITING');if(key!=='EF'){add('FULL_MANUSCRIPT_FEEDBACK','Con feedback','FULL_MANUSCRIPT');add('FULL_MANUSCRIPT_FEEDBACK_APPLIED','Con feedback aplicado','FULL_MANUSCRIPT');}
+    add('EDITORIAL_KIT','Kit editorial','EDITING');if(key==='EF')add('PRELIMINARIES','Preliminares','EDITORIAL_KIT');else{add('EDITORIAL_KIT_FEEDBACK','Con feedback','EDITORIAL_KIT');add('EDITORIAL_KIT_FEEDBACK_APPLIED','Con feedback aplicado','EDITORIAL_KIT');}
   }
   add('CORRECTION','Corrección');add('CORRECTION_INPUT','Para corregir','CORRECTION');add('CORRECTION_OUTPUT','Corregido','CORRECTION');
   add('DESIGN','Diseño');add('DESIGN_LAYOUT_INPUT','Tripa para diagramar','DESIGN');add('DESIGN_SAMPLE','Tripa para muestra','DESIGN');

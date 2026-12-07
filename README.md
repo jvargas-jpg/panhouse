@@ -89,3 +89,16 @@ server/
   flexible en `fichas_trazabilidad`).
 - Fases y pasos específicos del proceso editorial: se cargan como datos
   en `fases`, `pasos` y `servicio_fases`, nunca hardcodeados en código.
+
+
+## Contrato y entrega de Corrección
+
+La guía solicita el contrato a partir de la última tripa completa aprobada por el Autor. El servidor cuenta sus páginas y conserva una copia de esa revisión en la carpeta raíz `Corrección`, con el nombre `Tripa completa para corregir`.
+
+- `APP_FRONTEND_URL=http://localhost:5173` mantiene los enlaces de prueba en local. Talento Humano y el corrector abren rutas públicas sin cuenta; los enlaces se invalidan al confirmar el envío del contrato o al completar la entrega, respectivamente.
+- La solicitud se envía a `jvargas@editorialpanhouse.com` mediante `SMTP_URL` y `MAIL_FROM`. Si el envío falla queda en la cola y el Especialista puede reintentarlo. El worker también procesa la cola.
+- `PANHOUSE_EXTERNAL_LINK_SECRET` debe ser un secreto aleatorio de al menos 32 caracteres; es obligatorio en producción. Cambiarlo invalida los enlaces emitidos.
+- El conteo de PDF es directo. Para Word se necesita LibreOffice (`PANHOUSE_SOFFICE_PATH`, si no está en la ubicación habitual) o Microsoft Word instalado en Windows. Se repagina el documento; no se estima por número de palabras.
+- La duración admite de 1 a 5 días corridos y cuenta la fecha de inicio como el primer día.
+- Los archivos revisado y corregido son obligatorios; el informe técnico BPG es opcional. Guardarlos no completa la etapa: el corrector debe pulsar **Completar y enviar**.
+- El modo de desarrollo admite el marcado de archivo ya enviado, sin fabricar páginas ni archivos descargables. Esta omisión se rechaza en producción.

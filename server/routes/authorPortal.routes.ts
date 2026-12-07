@@ -12,7 +12,11 @@ import { consumeAuthorToken, inviteAuthor, requestAuthorReset } from '../helpers
 import { withCorporateDrive } from '../modules/integrations/google-drive/corporate.js';
 import { manualAuthorReminder } from '../helpers/authorMail.js';
 import { cancelApproval } from '../helpers/authorPortal.js';
+import { currentBookCover } from '../helpers/bookCovers.js';
+import { servePrivateMedia } from '../helpers/privateMedia.js';
 import { decideEditorialReview, editorialDecisionSchema } from '../helpers/editorialReview.js';
+import {isPrivateEditorialFile,readEditorialPrivateFile} from '../helpers/editorialPrivateFiles.js';
+import {DriveIntegrationError} from '../modules/integrations/google-drive/errors.js';
 const id=z.string().uuid(),text=z.string().trim().min(1).max(5000);
 const decision=z.object({decision:z.enum(['approved','changes_requested']),feedback:z.string().trim().max(20000).optional()}).strict();
 const external=decision.extend({external:z.object({channel:z.enum(['correo','whatsapp','otro']),receivedAt:z.string().datetime({offset:true}),evidence:text,reason:z.string().trim().min(10).max(5000)}).strict()}).strict();
@@ -22,6 +26,7 @@ export async function authorPortalRoutes(app:FastifyInstance){
   app.addHook('preHandler',async(req,reply)=>{if(!['GET','HEAD'].includes(req.method)&&req.headers.origin&&req.headers.origin!==new URL(env.APP_FRONTEND_URL).origin)return reply.code(403).send({error:'Origen no autorizado'});});
   app.setErrorHandler((error,_req,reply)=>{
     if(error instanceof AuthorPortalError)return reply.code(error.status).send({error:error.message});
+    if(error instanceof DriveIntegrationError)return reply.code(error.statusCode).send({error:error.message});
     if(error instanceof z.ZodError)return reply.code(400).send({error:'Revisa los datos del formulario',details:error.flatten()});
     if((error as {code?:string}).code==='23505')return reply.code(409).send({error:'La operación ya fue registrada'});
     return reply.code(503).send({error:'No se pudo completar la operación. Inténtalo de nuevo.'});
@@ -34,6 +39,7 @@ export async function authorPortalRoutes(app:FastifyInstance){
   app.post('/credentials/activate',{preHandler:limited},async req=>{const b=z.object({token:z.string().regex(/^[a-f0-9]{64}$/),password:z.string().min(12).max(200)}).strict().parse(req.body);return consumeAuthorToken(b.token,b.password);});
   const author=[requireAuth,requireRole('autor')],staff=[requireAuth,requireRole('especialista','jefe_area')];
   app.get('/projects',{preHandler:author},async req=>({projects:await authorProjects(req.user!)}));
+  app.get('/projects/:id/cover',{preHandler:author},async(req,reply)=>{const projectId=id.parse((req.params as {id:string}).id);await portalProject(projectId,req.user!);const cover=await currentBookCover(projectId);ensure(cover,'Portada no disponible',404);return servePrivateMedia(req,reply,cover);});
   app.get('/projects/:id',{preHandler:author},async req=>{
     const projectId=id.parse((req.params as {id:string}).id);await portalProject(projectId,req.user!);
     const [approvals,documents,requests,projects,meetings]=await Promise.all([portalApprovals(req.user!,projectId),portalDocuments(req.user!,projectId),portalRequests(req.user!,projectId),authorProjects(req.user!),authorUpcomingMeetings(req.user!,projectId)]);
@@ -65,12 +71,17 @@ export async function authorPortalRoutes(app:FastifyInstance){
     }
     return {approval,history};
   });
-  app.post('/approvals/:id/decision',{preHandler:author},async req=>decideApproval(id.parse((req.params as {id:string}).id),decision.parse(req.body),req.user!));
+  app.post('/approvals/:id/decision',{preHandler:author},async req=>{
+    const approvalId=id.parse((req.params as {id:string}).id);
+    const [review]=await db.select().from(approvalRequests).where(eq(approvalRequests.id,approvalId));
+    if(review?.editorialReview){await portalProject(review.projectId,req.user!);ensure(false,'Responde desde la revisión editorial para conservar la versión y sus archivos',400);}
+    return decideApproval(approvalId,decision.parse(req.body),req.user!);
+  });
   app.post('/approvals/:id/editorial-decision',{preHandler:author,bodyLimit:28_100_000},async req=>decideEditorialReview(id.parse((req.params as {id:string}).id),editorialDecisionSchema.parse(req.body),req.user!));
   app.get('/documents',{preHandler:author},async req=>({documents:await portalDocuments(req.user!)}));
   app.get('/documents/:id/content',{preHandler:author},async(req,reply)=>{
     const d=await authorDocument(id.parse((req.params as {id:string}).id),req.user!);
-    const content=await withCorporateDrive(async({storage})=>{ensure(storage.readAuthorRevision,'La revisión no está disponible');return storage.readAuthorRevision(d.driveFileId,d.revisionId);});
+    const content=isPrivateEditorialFile(d.driveFileId)?await readEditorialPrivateFile(d.driveFileId):await withCorporateDrive(async({storage})=>{ensure(storage.readAuthorRevision,'La revisión no está disponible');return storage.readAuthorRevision(d.driveFileId,d.revisionId);});
     // Recheck after remote IO so a revoked release cannot slip through.
     await authorDocument(d.id,req.user!);
     await db.transaction(tx=>portalAudit(tx,req.user!.id,d.projectId,'AUTOR_DOCUMENTO_CONSULTADO',d.id,{revisionId:d.revisionId}));

@@ -1,6 +1,28 @@
 import type { GuidePath } from '../../shared/projectGuide.js';
 import type { PreparacionProyecto } from '../../shared/operacionEspecialista.js';
 
+/** La bienvenida termina con las carpetas; las otras tareas tienen su propio estado. */
+export function preparationWelcome(parent:GuidePath,p:PreparacionProyecto,editable:boolean,downstream:boolean):GuidePath {
+ const received=!!(p.recibidoEn||p.primerContactoEn);
+ const folders=p.workspace?.status==='READY'&&!p.workspace.contextChanged;
+ const complete=received&&folders;
+ const requirements=[
+  {id:'welcome',label:'Bienvenida iniciada',satisfied:received,source:'preparaciones_proyecto.recibido_en'},
+  {id:'workspace',label:'Carpetas del proyecto creadas',satisfied:!!folders,source:'project_drive_workspaces'},
+ ];
+ const currentStep=complete?'Carpetas creadas':received?'Crear carpetas':'Bienvenida';
+ const canOperate=editable&&!downstream&&!complete;
+ return {...parent,label:'Bienvenida',state:complete?'Completado':received?'En curso':'Disponible',currentStep,
+  instruction:complete?'Bienvenida completada y carpetas listas. Continúa con el siguiente proceso.':'Comienza la bienvenida y crea las carpetas del proyecto.',
+  requirements,steps:requirements.map(r=>({id:r.id,label:r.id==='welcome'?'Bienvenida':'Carpetas',completed:r.satisfied,requirements:[r]})),
+  waitingFor:null,waitingSince:null,requestedAt:null,assignedAt:null,assignee:null,dueAt:null,delivery:null,
+  responsible:'Especialista',blockingReasons:[],requiresAction:!complete&&!downstream,canOperate,
+  canContinue:complete&&editable&&!downstream,action:canOperate?{kind:'native',label:currentStep}:null,
+  historicalReadOnly:downstream||!editable,
+  progress:{label:currentStep,detail:complete?'Bienvenida completada y carpetas listas':received?'Preparar el espacio documental del proyecto':'Todo listo para comenzar la preparación del proyecto',tone:complete||!received?'success':p.workspace?.status==='ERROR'?'danger':'info'},
+ };
+}
+
 /** Independent read projections over existing preparation fields; saving one never completes another. */
 export function preparationPaths(parent:GuidePath,p:PreparacionProyecto,editable:boolean,downstream:boolean):GuidePath[] {
  const documents=parent.steps.find(s=>s.id==='documentos')?.requirements??[];

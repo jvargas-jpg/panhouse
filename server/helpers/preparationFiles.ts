@@ -18,6 +18,9 @@ import { workspaceSummaries } from '../modules/project-workspaces/queries.js';
 import { withCorporateDrive, type CorporateDriveOperation } from '../modules/integrations/google-drive/corporate.js';
 import { DriveIntegrationError } from '../modules/integrations/google-drive/errors.js';
 
+import {assertDevelopmentFileOmission} from './developmentFiles.js';
+import {omittedFileUrl} from '../../shared/developmentFiles.js';
+
 export const preparationDocumentCampoSchema=z.enum(Object.keys(PREPARATION_DOCUMENT_FIELDS) as [PreparationDocumentCampo,...PreparationDocumentCampo[]]);
 export const subirDocumentoPreparacionSchema=z.object({campo:preparationDocumentCampoSchema,name:z.string().min(1).max(250),contentBase64:z.string().max(28_000_000)}).strict();
 export const importarDocumentoPreparacionSchema=z.object({campo:preparationDocumentCampoSchema,url:z.string().url().max(2000)}).strict();
@@ -120,4 +123,15 @@ export async function subirDocumentoPreparacion(id:string,input:z.infer<typeof s
  const content=Buffer.from(input.contentBase64,'base64');
  if(!content.length||content.length>DOCUMENT_UPLOAD_LIMIT||content.toString('base64')!==input.contentBase64)throw new ErrorFichaViva(400,'El archivo debe pesar entre 1 byte y 20 MB');
  return subirArchivoPreparacion(id,input.campo,input.name,Readable.from(content),actor,operate);
+}
+
+export async function omitirDocumentoPreparacion(id:string,campo:PreparationDocumentCampo,actor:ActorFicha,operate:CorporateDriveOperation=withCorporateDrive){
+ assertDevelopmentFileOmission();
+ const {workspace,root}=await access(id,actor);
+ return operate(async({integration})=>{
+  if(workspace.integrationId!==integration.id||workspace.storageContextId!==integration.storageContextId)throw new ErrorFichaViva(409,'La conexión de Drive cambió');
+  const url=omittedFileUrl(root.driveFolderId);
+  const preparacion=await guardarPreparacionInicial(id,{[PREPARATION_DOCUMENT_FIELDS[campo]]:url},actor,{workspaceId:workspace.id,storageContextId:workspace.storageContextId,fileId:root.driveFolderId,campo,omitUpload:true});
+  return {url,preparacion};
+ });
 }

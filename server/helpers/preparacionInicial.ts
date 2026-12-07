@@ -52,7 +52,7 @@ export function proyectarPreparacion(row: typeof preparacionesProyecto.$inferSel
     workspace,observaciones: f?.observaciones ?? null, estado: completo ? 'Completo' : iniciado||workspace.id ? 'En curso' : 'Pendiente', editable,
   };
 }
-export async function guardarPreparacionInicial(id: string, input: z.infer<typeof preparacionInicialSchema>, actor: ActorFicha, fileEvidence?:{workspaceId:string;storageContextId:string;fileId:string;campo:string;sourceFileId?:string},client:typeof db|Tx=db) {
+export async function guardarPreparacionInicial(id: string, input: z.infer<typeof preparacionInicialSchema>, actor: ActorFicha, fileEvidence?:{workspaceId:string;storageContextId:string;fileId:string;campo:string;sourceFileId?:string;omitUpload?:true},client:typeof db|Tx=db) {
   if (actor.rol !== 'especialista') throw new ErrorFichaViva(403, 'La preparación corresponde al Especialista asignado');
   return client.transaction(async tx => {
     await tx.select({ id: proyectos.id }).from(proyectos).where(eq(proyectos.id, id)).for('update');
@@ -95,7 +95,7 @@ export async function guardarPreparacionInicial(id: string, input: z.infer<typeo
       await tx.insert(notificaciones).values({ proyectoId: id, rolDestino: 'jefe_area', mensaje: `El Especialista inició el proyecto ${nombresAutores} - #${p.codigo}.`, targetPath: `/proyectos/${id}/operacion` });
     }
     await registrarEvento(tx, { actorId: actor.id, accion: 'PREPARACION_INICIAL_ACTUALIZADA', entityType: 'proyecto', entityId: id, proyectoId: id, detalles: { campos: cambios } });
-    if(fileEvidence)await registrarEvento(tx,{actorId:actor.id,accion:'PREPARACION_ARCHIVO_CARGADO',entityType:'proyecto',entityId:id,proyectoId:id,detalles:fileEvidence});
+    if(fileEvidence)await registrarEvento(tx,{actorId:actor.id,accion:fileEvidence.omitUpload?'PREPARACION_ARCHIVO_OMITIDO_DESARROLLO':'PREPARACION_ARCHIVO_CARGADO',entityType:'proyecto',entityId:id,proyectoId:id,detalles:fileEvidence});
     return row;
   });
 }

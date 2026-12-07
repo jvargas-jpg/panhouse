@@ -37,6 +37,12 @@ export const registrarMeetSesion = (projectId:string,reunionId:string,meetUrl:st
   apiFetch('/proyectos/'+projectId+'/extraccion/'+reunionId+'/meet',{method:'PATCH',body:JSON.stringify({meetUrl})});
 export const registrarVideoSesion = (projectId:string,reunionId:string,videoUrl:string) =>
   apiFetch('/proyectos/'+projectId+'/extraccion/'+reunionId+'/video',{method:'PATCH',body:JSON.stringify({videoUrl})});
+export const importarNotasSesion=(projectId:string,reunionId:string,driveUrl:string)=>apiFetch('/proyectos/'+projectId+'/extraccion/'+reunionId+'/notas',{method:'POST',body:JSON.stringify({driveUrl})});
+export function subirVideoSesionArchivo(projectId:string,reunionId:string,file:File){
+ if(!file.size||file.size>200*1024**2)throw new Error('Selecciona un video de hasta 200 MB. Para videos más grandes, utiliza el enlace de Drive.');
+ const mime=file.type||({mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',ogg:'video/ogg'} as Record<string,string>)[file.name.split('.').pop()?.toLowerCase()??'']||'';
+ return apiFetch('/proyectos/'+projectId+'/extraccion/'+reunionId+'/video-archivo?'+new URLSearchParams({name:file.name,mime}),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});
+}
 export async function subirNotasSesion(projectId:string,reunionId:string,file:File){
  if(file.size>20*1024*1024||!file.size)throw new Error('Selecciona un documento de hasta 20 MB.');
  const contentBase64=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('No se pudo leer el archivo.'));reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(file);});

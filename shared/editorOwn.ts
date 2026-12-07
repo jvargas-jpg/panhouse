@@ -28,8 +28,8 @@ export interface EditorWorkDetail {
   // y lo que produce quien las conduce — el Editor, no el Especialista.
   // Solo presente en la intervención "Inicio de edición" (antes de que
   // existan capítulos) de un proyecto EF.
-  extraction?: { sesiones: {
-    id: string; numero: number; fechaHora: string | null; duracionMinutos: number | null; realizada: boolean;
+  extraction?: { allowEarlyCompletion?:boolean; sesiones: {
+    id: string; numero: number; tipo?: 'capitulo' | 'estructura'; fechaHora: string | null; duracionMinutos: number | null; realizada: boolean;
     meetUrl: string | null; videoUrl: string | null; notasGeminiUrl: string | null;
     // Propuesta del Autor esperando que el Editor la acepte o la rechace.
     solicitudCambio: { id: string; fechaHoraPropuesta: string; motivo: string | null } | null;

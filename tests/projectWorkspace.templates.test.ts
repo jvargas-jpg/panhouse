@@ -13,8 +13,9 @@ const editing=['Edición','Edición/Editado','Edición/Editado/Con feedback','Ed
 describe('Templates del manual completo del Especialista',()=>{
   it.each([['EF',null,'EF','Extracciones de contenido'],['CR','Capítulo','CR_CHAPTER','Para editar'],['CR','Tripa','CR_FULL','Para editar']] as const)('%s/%s tiene el árbol exacto y condiciones exclusivas',(code,subtype,key,specific)=>{
     const t=template(code,subtype);expect(t.key).toBe(key);
-    expect(t.plan.map(f=>f.templatePath).sort()).toEqual(['/',...common,...editing,'Edición/'+specific].sort());
-    expect(t.plan).toHaveLength(28);expect(new Set(t.plan.map(f=>f.key)).size).toBe(t.plan.length);
+    const efEditing=['Edición','Edición/Capítulos editados','Edición/Capítulos con feedback','Edición/Capítulos con feedback aplicado','Edición/Tripa completa','Edición/Kit editorial','Edición/Kit editorial/Preliminares'];
+    expect(t.plan.map(f=>f.templatePath).sort()).toEqual(['/',...common,...(code==='EF'?efEditing:editing),'Edición/'+specific].sort());
+    expect(t.plan).toHaveLength(code==='EF'?25:28);expect(new Set(t.plan.map(f=>f.key)).size).toBe(t.plan.length);
   });
   it('Sello excluye toda Edición y mantiene Corrección/Diseño/paquete final',()=>expect(template('SE').plan.map(f=>f.templatePath).sort()).toEqual(['/',...common].sort()));
   it('las siglas documentales EEC/EET no se convierten en servicios nuevos',()=>{

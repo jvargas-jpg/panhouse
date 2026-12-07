@@ -3,7 +3,7 @@ import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vites
 import { eq } from 'drizzle-orm';
 import { buildApp } from '../server/app.js';
 import { db, pool } from '../server/db/client.js';
-import { auditLogs, capitulos, externalIntegrations, fases, fichasTrazabilidad, projectAssignments, projectDriveFolders, projectDriveWorkspaces, proyectos, servicios, servicioFases, users, workItems } from '../server/db/schema/index.js';
+import { approvalRequests, auditLogs, capitulos, externalIntegrations, fases, fichasTrazabilidad, projectAssignments, projectDriveFolders, projectDriveWorkspaces, proyectos, servicios, servicioFases, users, workItems } from '../server/db/schema/index.js';
 import { createSession } from '../server/helpers/session.js';
 import { crearProyectoDePrueba, completarPreparacionDePrueba } from './helpers/fixtures.js';
 import { limpiarBaseDeDatos } from './helpers/db.js';
@@ -30,7 +30,7 @@ async function user(role: typeof users.$inferInsert.rol) {
  cookies.set(id, 'panhouse_sid='+await createSession(id));
  return id;
 }
-const call = (id: string, method: 'GET'|'POST'|'PATCH', url: string, payload?: object) => app.inject({ method, url: '/api'+url, headers: { cookie: cookies.get(id)! }, payload });
+const call = (id: string, method: 'GET'|'POST'|'PATCH'|'DELETE', url: string, payload?: object) => app.inject({ method, url: '/api'+url, headers: { cookie: cookies.get(id)! }, payload });
 async function fixture(ready = false) {
  const p = await crearProyectoDePrueba({ especialistaId: specialist, jefeAreaId: chief });
  const [existing]=await db.select().from(servicios).where(eq(servicios.codigo,'EF'));
@@ -46,6 +46,10 @@ async function center(id: string, actor = specialist) {
  expect(r.statusCode, r.body).toBe(200);
  return r.json<ProjectCommandCenter>();
 }
+async function approvedManuscript(p:{id:string;autorId:string}) {
+ const [work]=await db.insert(workItems).values({proyectoId:p.id,tipo:'aprobacion_autor',estado:'completado'}).returning();
+ await db.insert(approvalRequests).values({projectId:p.id,authorId:p.autorId,type:'tripa_completa',title:'Tripa aprobada',instructions:'Aprobación del Autor registrada',originId:work!.id,originWorkItemId:work!.id,waitWorkItemId:work!.id,requestedBy:specialist,status:'approved',decidedAt:new Date(),recordedBy:specialist,editorialReview:{kind:'manuscript',version:1,requestKey:randomUUID()}});
+}
 beforeAll(()=>app.ready());
 afterAll(()=>app.close());
 beforeEach(async()=>{
@@ -54,6 +58,89 @@ beforeEach(async()=>{
 });
 
 describe('Guía del proyecto: hechos y capacidades',()=>{
+ it('la bienvenida se completa con las carpetas sin esperar contacto, documentos ni Editor',async()=>{
+  const p=await fixture(true);
+  await db.update(preparacionesProyecto).set({primerContactoEn:null,minutaUrl:null}).where(eq(preparacionesProyecto.proyectoId,p.id));
+  const guide=(await center(p.id)).guide!;
+  const welcome=guide.paths.find(p=>p.id==='preparacion_inicial')!;
+  expect(welcome).toMatchObject({label:'Bienvenida',state:'Completado',currentStep:'Carpetas creadas',waitingFor:null,action:null});
+  expect(welcome.steps.map(s=>s.id)).toEqual(['welcome','workspace']);
+  expect(guide.paths.find(p=>p.id==='primer_contacto')?.state).toBe('Disponible');
+  expect(guide.paths.find(p=>p.id==='organizar_documentos')?.state).not.toBe('Completado');
+  expect(guide.currentPath).toBe('primer_contacto');
+  expect((await call(specialist,'POST',`/proyectos/${p.id}/workflow/continue`,{path:'preparacion_inicial'})).statusCode).toBe(200);
+ });
+ it('programa estructura como reunión extra y conserva la numeración de capítulos al agregar más sesiones',async()=>{
+  const p=await fixture();
+  const sesion={fechaHora:'2026-12-10T10:00:00-04:00',duracionMinutos:60};
+  const created=await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,{reunionEstructura:sesion,sesiones:[sesion,sesion]});
+  expect(created.statusCode,created.body).toBe(200);
+  expect(created.json().reuniones.map((s:{tipo:string;numero:number})=>[s.tipo,s.numero])).toEqual([['estructura',1],['capitulo',1],['capitulo',2]]);
+  const appended=await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,{sesiones:[sesion]});
+  expect(appended.statusCode,appended.body).toBe(200);
+  expect(appended.json().reuniones[0]).toMatchObject({tipo:'capitulo',numero:3});
+  const duplicate=await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,{reunionEstructura:sesion,sesiones:[sesion]});
+  expect(duplicate.statusCode,duplicate.body).toBe(409);
+  const all=(await call(specialist,'GET',`/proyectos/${p.id}/extraccion`)).json().reuniones;
+  expect(all).toHaveLength(4);expect(all[0].tipo).toBe('estructura');
+ });
+ it('estructura es opcional, exige un capítulo y corresponde al Especialista asignado',async()=>{
+  const p=await fixture(),body={reunionEstructura:{fechaHora:'2026-12-10T10:00:00-04:00',duracionMinutos:60}};
+  expect((await call(other,'POST',`/proyectos/${p.id}/extraccion`,body)).statusCode).toBe(403);
+  expect((await call(editor,'POST',`/proyectos/${p.id}/extraccion`,body)).statusCode).toBe(403);
+  expect((await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,{sesiones:[]})).statusCode).toBe(400);
+  expect((await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,body)).statusCode).toBe(409);
+  const chapter=await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,{sesiones:[body.reunionEstructura]});
+  expect(chapter.statusCode,chapter.body).toBe(200);
+  const result=await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,body);
+  expect(result.statusCode,result.body).toBe(200);
+  expect(result.json().reuniones).toHaveLength(1);
+  expect(result.json().reuniones[0]).toMatchObject({tipo:'estructura',numero:1});
+  const updated=await call(specialist,'PATCH',`/proyectos/${p.id}/extraccion/${result.json().reuniones[0].id}`,{duracionMinutos:90});
+  expect(updated.statusCode,updated.body).toBe(200);
+  expect(updated.json().reunion).toMatchObject({tipo:'estructura',duracionMinutos:90});
+ });
+ it('borra una de tres sesiones, conserva las restantes y permite quitar estructura sin contarla para el mínimo',async()=>{
+  const p=await fixture(),sesion={fechaHora:'2026-12-10T10:00:00-04:00',duracionMinutos:60};
+  const created=await call(specialist,'POST',`/proyectos/${p.id}/extraccion`,{reunionEstructura:sesion,sesiones:[sesion,sesion,sesion]});
+  expect(created.statusCode,created.body).toBe(200);
+  const [estructura,primera,segunda,tercera]=created.json().reuniones;
+  const remove=(id:string)=>call(specialist,'DELETE',`/proyectos/${p.id}/extraccion/${id}`);
+  const removed=await remove(tercera.id);expect(removed.statusCode,removed.body).toBe(200);
+  let all=(await call(specialist,'GET',`/proyectos/${p.id}/extraccion`)).json().reuniones;
+  expect(all).toEqual([estructura,primera,segunda]);
+  expect((await remove(segunda.id)).statusCode).toBe(200);
+  expect((await remove(primera.id)).statusCode).toBe(409);
+  expect((await remove(estructura.id)).statusCode).toBe(200);
+  expect((await remove(primera.id)).statusCode).toBe(409);
+  all=(await call(specialist,'GET',`/proyectos/${p.id}/extraccion`)).json().reuniones;
+  expect(all).toEqual([primera]);
+  const audit=await db.select().from(auditLogs).where(eq(auditLogs.accion,'REUNION_EXTRACCION_ELIMINADA'));
+  expect(audit).toHaveLength(3);
+ });
+ it('borrar sesiones exige proyecto propio abierto y conserva las reuniones realizadas y con material',async()=>{
+  const p=await fixture(),foreign=await fixture();
+  const rows=await db.insert(reunionesExtraccion).values([1,2,3].map(numero=>({proyectoId:p.id,numero}))).returning();
+  const endpoint=`/proyectos/${p.id}/extraccion/${rows[0]!.id}`;
+  expect((await call(other,'DELETE',endpoint)).statusCode).toBe(403);
+  expect((await call(editor,'DELETE',endpoint)).statusCode).toBe(403);
+  expect((await call(chief,'DELETE',endpoint)).statusCode).toBe(403);
+  expect((await call(specialist,'DELETE',`/proyectos/${foreign.id}/extraccion/${rows[0]!.id}`)).statusCode).toBe(404);
+  await db.update(reunionesExtraccion).set({realizada:true}).where(eq(reunionesExtraccion.id,rows[0]!.id));
+  expect((await call(specialist,'DELETE',endpoint)).statusCode).toBe(409);
+  await db.update(reunionesExtraccion).set({realizada:false,videoUrl:'https://example.test/grabacion'}).where(eq(reunionesExtraccion.id,rows[0]!.id));
+  expect((await call(specialist,'DELETE',endpoint)).statusCode).toBe(409);
+  await db.update(proyectos).set({estado:'culminado'}).where(eq(proyectos.id,p.id));
+  expect((await call(specialist,'DELETE',`/proyectos/${p.id}/extraccion/${rows[1]!.id}`)).statusCode).toBe(409);
+  expect(await db.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId,p.id))).toHaveLength(3);
+ });
+ it('dos bajas simultáneas conservan al menos una sesión de capítulos',async()=>{
+  const p=await fixture();
+  const rows=await db.insert(reunionesExtraccion).values([1,2].map(numero=>({proyectoId:p.id,numero}))).returning();
+  const responses=await Promise.all(rows.map(s=>call(specialist,'DELETE',`/proyectos/${p.id}/extraccion/${s.id}`)));
+  expect(responses.map(r=>r.statusCode).sort()).toEqual([200,409]);
+  expect(await db.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId,p.id))).toHaveLength(1);
+ });
  it('contacto, siete archivos iniciales y sesiones avanzan de forma independiente',async()=>{
   const p=await fixture();
   await db.insert(projectAssignments).values({proyectoId:p.id,tipo:'especialista',usuarioId:specialist,asignadoPorId:chief});
@@ -136,41 +223,41 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   const preparation = async()=> (await center(p.id)).guide!.paths.find(p=>p.id==='preparacion_inicial')!;
   const edicion = async(as=specialist)=> (await center(p.id,as)).guide!.paths.find(p=>p.id==='edicion')!;
   let prep=await preparation();
-  expect(prep).toMatchObject({currentStep:'Solicitar Editor',canContinue:false,canOperate:true,historicalReadOnly:false,action:{kind:'request_editor'}});
-  expect(prep.steps.find(s=>s.id==='reuniones_extraccion')?.completed).toBe(true);
-  expect(prep.steps.find(s=>s.id==='editor_extraccion')?.completed).toBe(false);
+  expect(prep).toMatchObject({label:'Bienvenida',currentStep:'Carpetas creadas',state:'Completado',canContinue:true,canOperate:false,historicalReadOnly:false,action:null});
+  expect(prep.steps.map(s=>s.id)).toEqual(['welcome','workspace']);
+  expect((await edicion()).action?.kind).toBe('request_editor');
   // "Subir archivos de la extracción" ya no vive en Preparación Inicial:
   // quien conduce la entrevista es el Editor, no el Especialista.
   expect(prep.steps.some(s=>s.id==='archivos_extraccion')).toBe(false);
-  expect((await call(specialist,'POST',`/proyectos/${p.id}/workflow/continue`,{path:'preparacion_inicial'})).statusCode).toBe(409);
+  expect((await call(specialist,'POST',`/proyectos/${p.id}/workflow/continue`,{path:'preparacion_inicial'})).statusCode).toBe(200);
   const requested=await call(specialist,'POST',`/proyectos/${p.id}/solicitar-editor`);
   expect(requested.statusCode,requested.body).toBe(201);
   prep=await preparation();
-  expect(prep).toMatchObject({waitingFor:'Jefatura de Edición',canContinue:false,canOperate:false,historicalReadOnly:false});
-  expect(prep.steps.find(s=>s.id==='reuniones_extraccion')?.completed).toBe(true);
-  expect(prep.steps.find(s=>s.id==='editor_extraccion')?.completed).toBe(false);
-  expect((await center(p.id,chief)).guide!.paths.find(p=>p.id==='preparacion_inicial')?.waitingFor).toBe('Jefatura de Edición');
-  expect((await call(specialist,'POST',`/proyectos/${p.id}/workflow/continue`,{path:'preparacion_inicial'})).statusCode).toBe(409);
+  expect(prep).toMatchObject({waitingFor:null,state:'Completado',canContinue:true,canOperate:false,historicalReadOnly:false});
+  expect((await edicion()).waitingFor).toBe('Jefatura de Edición');
+  expect((await center(p.id,chief)).guide!.paths.find(p=>p.id==='preparacion_inicial')?.state).toBe('Completado');
+  expect((await call(specialist,'POST',`/proyectos/${p.id}/workflow/continue`,{path:'preparacion_inicial'})).statusCode).toBe(200);
   const assigned=await call(chiefEditor,'PATCH',`/proyectos/${p.id}/editor`,{editorId:editor});
   expect(assigned.statusCode,assigned.body).toBe(200);
   // Asignado el Editor, Preparación Inicial ya no tiene nada pendiente.
   prep=await preparation();
   expect(prep).toMatchObject({waitingFor:null,state:'Completado',canContinue:true,historicalReadOnly:false});
-  expect(prep.steps.find(s=>s.id==='reuniones_extraccion')?.completed).toBe(true);
-  expect(prep.steps.find(s=>s.id==='editor_extraccion')?.completed).toBe(true);
+  expect(prep.steps.every(s=>s.completed)).toBe(true);
   expect((await call(specialist,'POST',`/proyectos/${p.id}/workflow/continue`,{path:'preparacion_inicial'})).statusCode).toBe(200);
-  // La entrevista todavía no pasó (realizada=false): Edición no bloquea
-  // nada por archivos todavía.
+  // La guía muestra la espera de la sesión a ambos participantes.
   let edic=await edicion();
   expect(edic.requirements.find(r=>r.id==='extraction-files')).toBeUndefined();
   expect(edic.currentStep).not.toBe('Subir archivos de la extracción');
+  expect(edic.editorialTracking?.editorStatus).toBe('En espera de sesión 1');
+  expect(edic.canContinue).toBe(false);
   // Solo el Editor marca la sesión y sube lo que produjo — nunca el Especialista.
   expect((await call(specialist,'POST',`/proyectos/${p.id}/extraccion/${sesion!.id}/completada`)).statusCode).toBe(403);
   const completada=await call(editor,'POST',`/proyectos/${p.id}/extraccion/${sesion!.id}/completada`);
   expect(completada.statusCode,completada.body).toBe(200);
   edic=await edicion();
-  expect(edic).toMatchObject({currentStep:'Subir archivos de la extracción',waitingFor:null,action:{kind:'extraction_files'}});
-  expect(edic.requirements.find(r=>r.id==='extraction-files')?.satisfied).toBe(false);
+  expect(edic).toMatchObject({currentStep:'Registrando grabación y resumen de Gemini',waitingFor:'Editor',state:'Esperando tercero',canOperate:false,requiresAction:false,action:null});
+  expect((await edicion(chief))).toMatchObject({waitingFor:'Editor',state:'Esperando tercero',canOperate:false,requiresAction:false,action:null});
+  expect(edic.editorialTracking?.requirements[0]?.satisfied).toBe(false);
   expect((await call(specialist,'PATCH',`/proyectos/${p.id}/extraccion/${sesion!.id}/video`,{videoUrl:'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456/view'})).statusCode).toBe(403);
   // La copia real del video a Drive (ver registrarVideoSesion) requiere que
   // Google pueda leer el archivo origen; sin esa integración real acá, se
@@ -178,17 +265,18 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   await db.update(reunionesExtraccion).set({videoUrl:'https://example.test/video-nuevo'}).where(eq(reunionesExtraccion.id,sesion!.id));
   // Falta todavía las notas de Gemini.
   edic=await edicion();
-  expect(edic.requirements.find(r=>r.id==='extraction-files')?.satisfied).toBe(false);
+  expect(edic.editorialTracking?.requirements[0]?.satisfied).toBe(false);
   // La subida real de las notas pasa por Drive (ver subirNotasSesion); acá
   // se fija el resultado esperado directamente, igual que el resto de este
   // archivo simula entregas ya recibidas sin depender de Drive real.
   await db.update(reunionesExtraccion).set({notasGeminiUrl:'https://example.test/notas-gemini-nuevo'}).where(eq(reunionesExtraccion.id,sesion!.id));
   edic=await edicion();
   expect(edic.requirements.find(r=>r.id==='extraction-files')).toBeUndefined();
-  expect(edic.currentStep).not.toBe('Subir archivos de la extracción');
+  expect(edic.currentStep).not.toBe('Esperando archivos de la extracción del Editor');
+  expect(edic.editorialTracking?.requirements[0]?.satisfied).toBe(true);
   await crearCapitulo(p.id,1,editor);
   expect((await preparation()).historicalReadOnly).toBe(true);
-  expect((await preparation()).steps.some(s=>s.id==='reuniones_extraccion')).toBe(true);
+  expect((await center(p.id)).guide!.paths.find(p=>p.id==='programar_extraccion')?.state).toBe('Completado');
  });
  it('comienza en preparación y el servidor bloquea Continuar mientras faltan requisitos',async()=>{
   const p=await fixture();
@@ -282,7 +370,7 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
  });
  it('un paso anterior de preparación se puede corregir antes de iniciar procesos posteriores',async()=>{
   const p=await fixture(true);
-  expect((await center(p.id)).guide!.paths.find(p=>p.id==='preparacion_inicial')?.historicalReadOnly).toBe(false);
+  expect((await center(p.id)).guide!.paths.find(p=>p.id==='preparacion_inicial')?.state).toBe('Completado');
   const r=await call(specialist,'PATCH',`/proyectos/${p.id}/preparacion-inicial`,{minutaUrl:'https://example.test/minuta-corregida'});
   expect(r.statusCode,r.body).toBe(200);
   expect((await center(p.id)).preparacion.minutaUrl).toBe('https://example.test/minuta-corregida');
@@ -312,6 +400,8 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
  it('separa la espera de la línea principal y la acción paralela en las tres experiencias',async()=>{
   const p=await fixture(true);
   await db.update(proyectos).set({tituloDefinitivo:'Libro paralelo',subtituloDefinitivo:'Subtítulo'}).where(eq(proyectos.id,p.id));
+  expect((await center(p.id)).guide!.paths.find(p=>p.id==='correccion')).toMatchObject({canOperate:false,requirements:expect.arrayContaining([expect.objectContaining({id:'manuscript',satisfied:false})])});
+  await approvedManuscript(p);
   await call(specialist,'POST',`/proyectos/${p.id}/solicitar-editor`);
   const guide=(await center(p.id)).guide!;
   expect(guide.currentPath).toBe('edicion');expect(guide.priorityAction).toBe('correccion');
@@ -329,6 +419,7 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   const p=await fixture(true),leader=await user('lider_creativo');
   await db.update(servicios).set({codigo:'SE',nombre:'Sello editorial'}).where(eq(servicios.id,p.servicioId));
   await db.update(proyectos).set({tituloDefinitivo:'Libro SE',subtituloDefinitivo:'Contexto aprobado'}).where(eq(proyectos.id,p.id));
+  await approvedManuscript(p);
   const request=await createCreativeMeetingRequest(p.id,specialist);await decideCreativeRequest(request,leader,'accept');
   const guide=(await center(p.id)).guide!;
   expect(guide.paths.some(p=>p.id==='edicion')).toBe(false);
@@ -413,7 +504,7 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   const [ficha]=await db.select().from(fichasTrazabilidad).where(eq(fichasTrazabilidad.proyectoId,p.id));
   await db.insert(fichaDisenoPropuestas).values({fichaId:ficha!.id,direccionCreativaId:creative!.id,fechaAprobadaRrpp:'2026-01-01',fechaAprobadaAutor:'2026-01-01'});
   const [sw]=await db.insert(workItems).values({proyectoId:p.id,tipo:'diseno',businessKey:'muestra_diagramacion',estado:'completado'}).returning();
-  const [sample]=await db.insert(disenos).values({proyectoId:p.id,workItemId:sw!.id,tipo:'muestra_diagramacion',direccionCreativaId:creative!.id,solicitudKey:randomUUID(),fuenteUrl:'https://example.test/source',externalProviderEmail:'design@example.test',cerradoEn:new Date(),solicitadoEn:new Date(Date.now()+1000)}).returning();
+  const [sample]=await db.insert(disenos).values({proyectoId:p.id,workItemId:sw!.id,tipo:'muestra_diagramacion',direccionCreativaId:creative!.id,solicitudKey:randomUUID(),fuenteUrl:'https://example.test/source',externalProviderEmail:'design@example.test',cerradoEn:new Date(),solicitadoEn:new Date('2026-01-01T12:00:00Z')}).returning();
   const [version]=await db.insert(disenoVersiones).values({disenoId:sample!.id,numero:0,entregaKey:randomUUID(),enlace:'https://example.test/sample',enviadaAutorEn:new Date(),aprobadaAutorEn:new Date()}).returning();
   expect((await center(p.id)).guide!.paths.find(p=>p.id==='diseno')).toMatchObject({canOperate:true,action:{designType:'cubierta_extendida'},currentStep:'Solicitar cubierta extendida'});
   for(const type of ['cubierta_extendida','diagramacion']){

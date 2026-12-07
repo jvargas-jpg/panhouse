@@ -3,6 +3,7 @@ import type { ProjectCommandCenter } from '../../../shared/projectCommandCenter'
 import { apiFetch } from '../lib/api';
 import { invalidarOperacion } from './operacionQueries';
 import { GuideStepLayout, GuideStepIcon as AssignmentIcon, guideStageCopy } from './GuideStepLayout';
+import { guideStageContext } from './guideStageContext';
 
 export function EditorAssignment({id,data,onContinue,onBack,backLabel='Volver al cronograma'}:{id:string;data:ProjectCommandCenter;onContinue:()=>void;onBack:()=>void;backLabel?:string}) {
  const cache=useQueryClient(),path=data.guide?.paths.find(p=>p.id==='edicion');
@@ -15,7 +16,7 @@ export function EditorAssignment({id,data,onContinue,onBack,backLabel='Volver al
  const title=assigned?'Tu editor ya está asignado':waiting?'Jefatura de Edición está asignando':resend?'Completemos la solicitud':'El siguiente capítulo empieza con tu editor';
  const initials=name.split(' ').filter(Boolean).slice(0,2).map(word=>word[0]).join('');
  const timestamp=assigned?path?.assignedAt:path?.requestedAt;
- return <GuideStepLayout stage={guideStageCopy('edicion')} className={'editor-assignment ea-phase-'+phase} onBack={onBack} backLabel={backLabel} tracking="Seguimiento automático" showTip={false} showStateIcon={false} steps={['Solicitud','Asignación','Editor confirmado'].map((label,index)=>({label,complete:index<phase}))} current={phase}>
+ return <GuideStepLayout stage={guideStageCopy('edicion')} context={path?guideStageContext(path,data.guide!.mode):undefined} className={'editor-assignment ea-phase-'+phase} onBack={onBack} backLabel={backLabel} tracking="Seguimiento automático" showStateIcon={false} steps={['Solicitud','Asignación','Editor confirmado'].map((label,index)=>({label,complete:index<phase||assigned}))} current={phase}>
     <div className="ea-state" role="status" aria-live="polite" aria-atomic="true">
      <span className={'ea-status-icon'+(waiting?' is-waiting':'')}><AssignmentIcon done={assigned}/></span>
      <span className="ea-kicker">{assigned?'ASIGNACIÓN CONFIRMADA':waiting?'SOLICITUD RECIBIDA':'PREPARA EL EQUIPO'}</span>

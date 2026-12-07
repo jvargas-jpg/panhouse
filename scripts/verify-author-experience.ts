@@ -1,0 +1,34 @@
+import 'dotenv/config';
+import assert from 'node:assert/strict';
+import { eq } from 'drizzle-orm';
+import { db, pool } from '../server/db/client.js';
+import { proyectos, users } from '../server/db/schema/index.js';
+import { createSession, destroySession } from '../server/helpers/session.js';
+import { obtenerCommandCenter } from '../server/helpers/projectCommandCenter.js';
+import type { AuthorJourney } from '../shared/authorJourney.js';
+const id='53295c06-1aab-46b2-903e-4c0f4f6fa993';
+let token:string|undefined,specialistToken:string|undefined;
+try{
+ const [project]=await db.select().from(proyectos).where(eq(proyectos.id,id));assert(project?.codigo==='AFBB96');
+ const [author]=await db.select({id:users.id,nombre:users.nombre,rol:users.rol,autorId:users.autorId}).from(users).where(eq(users.autorId,project.autorId));assert(author?.rol==='autor'&&author.nombre==='Jhosep Vargas');
+ const [specialist]=await db.select({id:users.id,nombre:users.nombre,rol:users.rol}).from(users).where(eq(users.id,project.especialistaId!));assert(specialist?.rol==='especialista');
+ token=await createSession(author.id,{userAgent:'Local verification of author timeline and meeting selection'});
+ const response=await fetch('http://localhost:5173/api/autor/projects/'+id,{headers:{Cookie:'panhouse_sid='+token},signal:AbortSignal.timeout(60000)});
+ const responseText=await response.text();assert(responseText,'Empty API response; HTTP '+response.status);
+ const body=JSON.parse(responseText) as {project?:{journey:AuthorJourney};meetings:{id:string;isCurrent:boolean;canJoin:boolean}[];error?:string};
+ assert.equal(response.status,200,body.error);
+ const journey=body.project!.journey;assert(journey?.phases.length&&journey.totalSteps>0);
+ assert(!/passwordHash|driveFileId|gateBloqueante|"audit|"monto/.test(JSON.stringify(journey)));
+ const center=await obtenerCommandCenter(id,specialist);
+ assert.equal(journey.progressPercent,center.guide!.planning!.operationalProgress);
+ assert(body.meetings.filter(m=>m.canJoin).length<=1);
+ const contactsResponse=await fetch('http://localhost:5173/api/chat/contacts',{headers:{Cookie:'panhouse_sid='+token},signal:AbortSignal.timeout(60000)});
+ const contacts=await contactsResponse.json() as {contacts:{id:string;name:string;projects:{id:string;current:boolean}[];unread:number}[]};assert.equal(contactsResponse.status,200);
+ const assigned=contacts.contacts.find(c=>c.projects.some(p=>p.id===id&&p.current));assert(assigned&&assigned.name===specialist.nombre);
+ specialistToken=await createSession(specialist.id,{userAgent:'Local read-only verification of specialist chat contacts'});
+ const specialistContactsResponse=await fetch('http://localhost:5173/api/chat/contacts',{headers:{Cookie:'panhouse_sid='+specialistToken},signal:AbortSignal.timeout(60000)});
+ const specialistContacts=await specialistContactsResponse.json() as typeof contacts;assert.equal(specialistContactsResponse.status,200);assert(specialistContacts.contacts.some(c=>c.id===assigned.id&&c.name===author.nombre));
+ const chatPage=await fetch('http://localhost:5173/api/chat/conversations/'+assigned.id+'/messages',{headers:{Cookie:'panhouse_sid='+token},signal:AbortSignal.timeout(60000)});assert.equal(chatPage.status,200);
+ console.log(JSON.stringify({chatAuthorHttp:contactsResponse.status,chatSpecialistHttp:specialistContactsResponse.status,sharedConversation:true,unread:assigned.unread,sentTestMessages:false},null,2));
+ console.log(JSON.stringify({http:response.status,project:project.codigo,author:author.nombre,headline:journey.headline,phases:journey.phases.length,completedSteps:journey.completedSteps,totalSteps:journey.totalSteps,canonicalProgressMatches:true,currentMeetings:body.meetings.filter(m=>m.isCurrent).length,joinButtons:body.meetings.filter(m=>m.canJoin).length},null,2));
+}finally{if(token)await destroySession(token);if(specialistToken)await destroySession(specialistToken);await pool.end();}
