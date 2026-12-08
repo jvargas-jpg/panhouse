@@ -1,8 +1,9 @@
 import {randomUUID} from 'node:crypto';
+import {Readable} from 'node:stream';
 import {beforeAll,afterAll,beforeEach,describe,it,expect,vi} from 'vitest';
 import {eq} from 'drizzle-orm';
 import {db} from '../server/db/client.js';
-import {auditLogs,creativeWorkflows,creativeWorkflowFiles,direccionesCreativas,externalIntegrations,fichaDisenoPropuestas,fichasTrazabilidad,notificaciones,projectDriveFolders,projectDriveWorkspaces,proyectos,servicios} from '../server/db/schema/index.js';
+import {auditLogs,bookCovers,creativeWorkflows,creativeWorkflowFiles,direccionesCreativas,externalIntegrations,fichaDisenoPropuestas,fichasTrazabilidad,notificaciones,projectDriveFolders,projectDriveWorkspaces,proyectos,servicios} from '../server/db/schema/index.js';
 import {crearAutor,crearProyectoDePrueba,crearUsuario} from './helpers/fixtures.js';
 import {limpiarBaseDeDatos} from './helpers/db.js';
 import {createCreativeMeetingRequest,decideCreativeRequest} from '../server/helpers/creativeRequests.js';
@@ -16,11 +17,14 @@ import {DriveIntegrationError} from '../server/modules/integrations/google-drive
 import {creativeWorkflowCommandSchema} from '../server/helpers/creativeWorkflow.js';
 import type {AuthenticatedUser} from '../server/helpers/session.js';
 import type {CorporateDriveOperation} from '../server/modules/integrations/google-drive/corporate.js';
+import {currentBookCover} from '../server/helpers/bookCovers.js';
+import {removePrivateMedia,savePrivateMedia} from '../server/helpers/privateMedia.js';
+import {creativeReady,projectWorkflowFacts} from '../server/helpers/finalPackage.js';
 const pdf=(name='brief.pdf')=>({name,contentBase64:Buffer.from('%PDF-1.4\nSigned creative brief '+name).toString('base64')});
 const storage={uploadFile:vi.fn(),copyFile:vi.fn(),listFolders:vi.fn(),createFolder:vi.fn(),deleteFileOrFolder:vi.fn(),getMetadata:vi.fn(async()=>({mimeType:'video/mp4',trashed:false})),importPublicVideo:vi.fn()};let integration:typeof externalIntegrations.$inferSelect;
 const drive:CorporateDriveOperation=async callback=>callback({integration,storage:storage as any});
 const app=buildApp({creativeDrive:drive});beforeAll(()=>app.ready());afterAll(()=>app.close());
-beforeEach(async()=>{await limpiarBaseDeDatos();vi.clearAllMocks();storage.uploadFile.mockImplementation(async f=>({providerFileId:randomUUID(),webViewLink:'https://drive.google.com/file/d/'+randomUUID()+'/view',...f}));storage.copyFile.mockImplementation(async f=>({providerFileId:randomUUID(),webViewLink:'https://drive.google.com/file/d/'+randomUUID()+'/view',...f}));storage.listFolders.mockResolvedValue([{name:'Portada aprobada',providerFileId:'approved',parents:['design']}]);storage.deleteFileOrFolder.mockResolvedValue(undefined);});
+beforeEach(async()=>{await limpiarBaseDeDatos();vi.clearAllMocks();storage.uploadFile.mockImplementation(async f=>{if(!Buffer.isBuffer(f.content))for await(const _chunk of f.content){}return {providerFileId:randomUUID(),webViewLink:'https://drive.google.com/file/d/'+randomUUID()+'/view',...f};});storage.copyFile.mockImplementation(async f=>({providerFileId:randomUUID(),webViewLink:'https://drive.google.com/file/d/'+randomUUID()+'/view',...f}));storage.listFolders.mockResolvedValue([{name:'Portada aprobada',providerFileId:'approved',parents:['design']}]);storage.deleteFileOrFolder.mockResolvedValue(undefined);});
 async function fixture(){
  const specialist=await crearUsuario('especialista'),leader=await crearUsuario('lider_creativo'),rrpp=await crearUsuario('rrpp'),foreign=await crearUsuario('autor',(await crearAutor()).id);
  const p=await crearProyectoDePrueba({especialistaId:specialist.id});await db.update(servicios).set({codigo:'SE'}).where(eq(servicios.id,p.servicioId));await db.update(proyectos).set({tituloDefinitivo:'La identidad del libro',subtituloDefinitivo:null}).where(eq(proyectos.id,p.id));
@@ -37,6 +41,55 @@ async function fixture(){
  return {id,p,actors,send,ready,signed};
 }
 describe('Guía creativa compartida y archivos aprobados',()=>{
+ it('recupera la imagen antigua del mockup y completa Creativa sin pedir otra carga ni alterar aprobaciones',async()=>{
+  const f=await fixture();await f.signed();await f.send('lider_creativo',{action:'submit_covers',files:[pdf('aprobada.pdf')]});const proposal=(await getCreativeWorkflow(f.id,f.actors.lider_creativo)).proposals[0]!;await f.send('rrpp',{action:'decide_cover',proposalId:proposal.id,approve:true});await f.send('autor',{action:'decide_cover',proposalId:proposal.id,approve:true});
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGZkAAAAASUVORK5CYII=','base64'),file=await savePrivateMedia(Readable.from(png),'portada-antigua.png','image/png',true);
+  await db.insert(bookCovers).values({...file,projectId:f.p.id,uploadedBy:f.actors.lider_creativo.id,approvalKey:'concept:'+proposal.id});
+  const cookie='panhouse_sid='+await createSession(f.actors.especialista.id),url='/api/proyectos/'+f.p.id+'/book-cover';
+  try{
+   expect(creativeReady(await projectWorkflowFacts(f.p.id))).toBe(false);expect((await app.inject({method:'GET',url,headers:{cookie}})).json()).toMatchObject({canArchive:true,archiveRequired:true});
+   const result=await app.inject({method:'POST',url:url+'/archive',headers:{cookie},payload:{}});expect(result.statusCode,result.body).toBe(200);expect(result.json()).toMatchObject({archiveRequired:false,canArchive:false});expect(result.json().driveUrl).toContain('drive.google.com');expect(creativeReady(await projectWorkflowFacts(f.p.id))).toBe(true);
+   expect(storage.uploadFile).toHaveBeenLastCalledWith(expect.objectContaining({name:'portada-antigua.png',parentFolderId:'approved'}));const count=storage.uploadFile.mock.calls.length;
+   expect((await app.inject({method:'POST',url:url+'/archive',headers:{cookie},payload:{}})).statusCode).toBe(200);expect(storage.uploadFile.mock.calls.length).toBe(count);
+   expect((await getCreativeWorkflow(f.id,f.actors.autor)).proposals.find(p=>p.id===proposal.id)?.authorApproved).toBe(true);
+  }finally{for(const cover of await db.select().from(bookCovers).where(eq(bookCovers.projectId,f.p.id)))await removePrivateMedia(cover.storageKey);}
+ });
+ it('el Líder sube y reemplaza la imagen del mockup tras la aprobación de la guía y el Autor la recibe en su dashboard',async()=>{
+  const f=await fixture(),other=await crearUsuario('lider_creativo');
+  const cookie='panhouse_sid='+await createSession(f.actors.lider_creativo.id),authorCookie='panhouse_sid='+await createSession(f.actors.autor.id),otherCookie='panhouse_sid='+await createSession(other.id);
+  const path='/api/proyectos/'+f.p.id+'/book-cover',png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGZkAAAAASUVORK5CYII=','base64');
+  const upload=(session=cookie)=>app.inject({method:'POST',url:path+'?name=portada.png&mime=image/png',headers:{cookie:session,'content-type':'application/octet-stream'},payload:png});
+  expect((await upload()).statusCode).toBe(409);
+  await f.signed();await f.send('lider_creativo',{action:'submit_covers',files:[pdf('portada.pdf')]});const proposal=(await getCreativeWorkflow(f.id,f.actors.lider_creativo)).proposals[0]!;
+  await f.send('rrpp',{action:'decide_cover',proposalId:proposal.id,approve:true});expect((await upload()).statusCode).toBe(409);
+  await f.send('autor',{action:'decide_cover',proposalId:proposal.id,approve:true});
+  const status=await app.inject({method:'GET',url:path,headers:{cookie}});expect(status.json().canUpload).toBe(true);expect((await upload(otherCookie)).statusCode).toBe(404);
+  const stored:string[]=[];
+  try{
+   expect(storage.uploadFile).toHaveBeenLastCalledWith(expect.objectContaining({name:'FINAL-portada.pdf',parentFolderId:'approved'}));
+   const first=await upload();expect(first.statusCode,first.body).toBe(200);stored.push((await currentBookCover(f.p.id))!.storageKey);
+   expect(storage.uploadFile).toHaveBeenLastCalledWith(expect.objectContaining({name:'portada.png',mimeType:'image/png',parentFolderId:'approved',appProperties:expect.objectContaining({panhouseProjectId:f.p.id,panhouseAsset:'approved_cover_image'})}));expect(first.json().driveUrl).toContain('https://drive.google.com/file/d/');
+   const second=await upload();expect(second.statusCode,second.body).toBe(200);stored.push((await currentBookCover(f.p.id))!.storageKey);expect(second.json().url).not.toBe(first.json().url);
+   expect((await currentBookCover(f.p.id))!.approvalKey).toBe('concept:'+proposal.id);
+   expect((await db.select().from(direccionesCreativas).where(eq(direccionesCreativas.id,f.id)))[0]).toMatchObject({resultadoFinal:'aprobado',recursoImagenUrl:second.json().driveUrl});
+   const projects=await app.inject({method:'GET',url:'/api/autor/projects',headers:{cookie:authorCookie}}),coverUrl=projects.json().projects.find((p:{id:string})=>p.id===f.p.id).coverUrl;
+   expect(coverUrl).toContain('/api/autor/projects/'+f.p.id+'/cover?v=');expect(coverUrl.split('?')[1]).toBe(second.json().url.split('?')[1]);
+   const image=await app.inject({method:'GET',url:coverUrl,headers:{cookie:authorCookie}});expect(image.statusCode).toBe(200);expect(image.rawPayload).toEqual(png);
+   expect((await app.inject({method:'GET',url:path,headers:{cookie}})).json().driveUrl).toBe(second.json().driveUrl);
+   storage.uploadFile.mockRejectedValueOnce(new DriveIntegrationError('GOOGLE_UNAVAILABLE',503));
+   const failed=await upload();expect(failed.statusCode).toBe(503);expect((await currentBookCover(f.p.id))!.driveUrl).toBe(second.json().driveUrl);
+   expect((await app.inject({method:'GET',url:'/api/autor/projects',headers:{cookie:authorCookie}})).json().projects[0].coverUrl).toBe(coverUrl);
+  }finally{await Promise.all(stored.map(removePrivateMedia));}
+ });
+ it('crea Portada aprobada dentro de Diseño y retira la imagen si cambia la aprobación durante la carga',async()=>{
+  const f=await fixture();await db.update(proyectos).set({portadaDecisionAutor:'aprobada',propuestaPortadaUrl:'https://example.test/aprobada.pdf'}).where(eq(proyectos.id,f.p.id));
+  storage.listFolders.mockResolvedValue([{name:'Portada aprobada',providerFileId:'wrong-parent',parents:['another-design']},{name:'Portada aprobada',providerFileId:'trashed',parents:['design'],trashed:true}]);
+  storage.createFolder.mockResolvedValue({providerFileId:'new-approved'});
+  storage.uploadFile.mockImplementationOnce(async file=>{for await(const _chunk of file.content){}await db.update(proyectos).set({portadaDecisionAutor:'pendiente'}).where(eq(proyectos.id,f.p.id));return {providerFileId:'stale-image'};});
+  const cookie='panhouse_sid='+await createSession(f.actors.lider_creativo.id),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGZkAAAAASUVORK5CYII=','base64');
+  const result=await app.inject({method:'POST',url:'/api/proyectos/'+f.p.id+'/book-cover?name=portada.png&mime=image/png',headers:{cookie,'content-type':'application/octet-stream'},payload:png});
+  expect(result.statusCode).toBe(409);expect(storage.createFolder).toHaveBeenCalledWith(expect.objectContaining({name:'Portada aprobada',parentFolderId:'design'}));expect(storage.uploadFile).toHaveBeenCalledWith(expect.objectContaining({parentFolderId:'new-approved'}));expect(storage.deleteFileOrFolder).toHaveBeenCalledWith('stale-image');expect(await currentBookCover(f.p.id)).toBeNull();
+ });
  it.each(['autor','especialista','lider_creativo'] as const)('cambio propuesto por %s necesita a los otros dos y conserva fecha hasta la última aprobación',async proposer=>{
   const f=await fixture(),old=(await getCreativeWorkflow(f.id,f.actors.autor)).data.meetingAt;await f.send(proposer,{action:'propose_change',meetingAt:'2027-01-10T14:30:00Z',reason:'Horario acordado para la nueva reunión'});
   const change=(await getCreativeWorkflow(f.id,f.actors.autor)).data.changes[0]!;await expect(f.send(proposer,{action:'decide_change',changeId:change.id,approve:true})).rejects.toMatchObject({status:403});

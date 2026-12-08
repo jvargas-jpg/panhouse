@@ -32,6 +32,7 @@ import { StageTiming, ProjectPlanningSummary } from './ProjectPlanning';
 import { projectEntryPath } from './projectGuideNavigation';
 import { ProjectBookCover } from './ProjectBookCover';
 import {EditorialTrackingPanel} from './EditorialTrackingPanel';
+import {DesignHandoffPanel} from './DesignHandoffPanel';
 
 export function Requirements({ items }: { items: GuideRequirement[] }) {
  return <ul className="pg-requirements">{items.map(r => <li key={r.id} className={r.satisfied ? 'pg-done' : ''}><span aria-hidden="true">{r.satisfied ? '✓' : '○'}</span>{r.label}</li>)}</ul>;
@@ -334,6 +335,7 @@ function PathDetail({ id, data, path, onSelect,onContinue }: { id: string; data:
  const editorExtraccionPendiente = path.id==='preparacion_inicial' && path.steps.some(s=>s.requirements.some(r=>r.id==='extraction-editor'&&!r.satisfied));
  const currentProcess = data.procesos.find(p=>p.tipo===path.id) ?? {tipo:path.id,nombre:path.label,estado:path.state,detalle:path.instruction,trabajos:[]};
  if(path.preparationTask)return <PreparationTaskDetail id={id} data={data} path={path} onBack={()=>onSelect()} onContinue={onContinue}/>;
+ if(path.id==='diseno'&&path.designHandoff&&guide.editable)return <section className="pg-detail pg-step-detail" aria-label={path.label}><DesignHandoffPanel projectId={id} frame={{context:guideStageContext(path,guide.mode),onBack:()=>onSelect()}} onComplete={()=>next.mutate()}/>{next.error&&<p role="alert">{next.error.message}</p>}</section>;
  if(path.id==='edicion'&&guide.editable&&assignmentFlow)return <section className="pg-detail pg-assignment-detail" aria-label={path.label}><EditorAssignment id={id} data={data} onBack={()=>onSelect()} backLabel="Volver al recorrido" onContinue={()=>setAssignmentFlow(false)}/></section>;
  if(path.id==='edicion'&&path.editorialTracking)return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={guideStageCopy('edicion')} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()}><EditorialTrackingPanel tracking={path.editorialTracking} canContinue={path.canContinue} busy={next.isPending} onContinue={()=>next.mutate()}/>{next.error&&<p role="alert">{next.error.message}</p>}</GuideStepLayout></section>;
  if (path.id==='preparacion_inicial')
@@ -361,13 +363,14 @@ function PathDetail({ id, data, path, onSelect,onContinue }: { id: string; data:
   {path.action?.kind==='creative_request' && path.canOperate && <CreativeMeetingRequestForm projectId={id} onSaved={refresh}/>}
   {path.id==='direccion_creativa'&&path.requestedAt&&<CreativeWorkflowPanel projectId={id} fallback={<CommandCenterProceso id={id} tipo={path.id} especialista={guide.editable&&!path.historicalReadOnly} rrpp={false} data={data} proceso={currentProcess}/>}/>}
   {path.id==='correccion'&&path.correctionExternal&&<CorrectionContractPanel projectId={id} editable={guide.editable}/>}
+  {path.id==='diseno'&&path.designHandoff&&guide.editable&&<DesignHandoffPanel projectId={id}/>}
   {!path.correctionExternal&&path.action?.kind.startsWith('correction_')&&path.canOperate&&<CorrectionGuideStep key={path.action.kind+path.action.targetId} id={id} action={path.action}/>}
   {path.action?.kind==='decision_response'&&path.canOperate&&<DecisionResponse id={path.action.targetId!} onSaved={refresh}/>}
   {guide.mode==='supervise'&&guide.supervisionActions?.filter(a=>a.processId===path.id&&a.kind==='decision').map(a=><p key={a.id} className="pg-warning"><Link to={a.href}>{a.label} · Revisar decisión →</Link></p>)}
   {(path.id==='direccion_creativa'&&!data.datosEditoriales.titulo||path.id==='edicion'&&!path.waitingFor&&path.action?.kind==='native') && <EditorialTitles key={data.datosEditoriales.titulo+'|'+data.datosEditoriales.subtitulo} id={id} data={data}/>}
   {['calidad','validacion_cubierta'].includes(path.id) && (path.canOperate&&path.action?.kind==='validation'||guide.mode==='supervise'&&path.waitingFor==='Jefatura') && <ValidationManagement projectId={id} context={path.id==='calidad'?'CALIDAD':'SOPORTE_EDITORIAL'}/>}
   {path.id!=='direccion_creativa'&&path.canOperate&&path.action&&['chapter_author','brief_author','concept_author'].includes(path.action.kind)&&<AuthorHandoff key={path.action.kind+path.action.targetId+path.action.chapter} id={id} path={path} onSaved={refresh}/>}
-  {path.canOperate && path.action?.kind==='native' && !['preparacion_inicial','direccion_creativa'].includes(path.id) && <div className="pg-native"><CommandCenterProceso id={id} tipo={path.id} especialista={guide.editable && !path.historicalReadOnly} rrpp={false} data={data} proceso={currentProcess}/></div>}
+  {!path.designHandoff&&path.canOperate && path.action?.kind==='native' && !['preparacion_inicial','direccion_creativa'].includes(path.id) && <div className="pg-native"><CommandCenterProceso id={id} tipo={path.id} especialista={guide.editable && !path.historicalReadOnly} rrpp={false} data={data} proceso={currentProcess}/></div>}
   {path.state==='Completado'&&path.id!=='preparacion_inicial'&&<details className="pg-native"><summary>Consultar registro de este proceso</summary><CommandCenterProceso id={id} tipo={path.id} especialista={false} rrpp={false} data={data} proceso={currentProcess}/></details>}
   {guide.editable && ['edicion','direccion_creativa','diseno','calidad'].includes(path.id) && <details className="pg-native"><summary>Documentos y aprobaciones del Autor</summary><AuthorWorkflowPanel projectId={id}/></details>}
   {guide.editable && ['direccion_creativa','diseno'].includes(path.id) && <ProjectBookCover id={id}/>}

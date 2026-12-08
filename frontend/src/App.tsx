@@ -24,6 +24,7 @@ import { GoogleDrivePage } from './integrations/GoogleDrivePage';
 import { useMe } from './auth/useAuth';
 import { Messenger } from './messenger/Messenger';
 import {ExternalCorrectionPage} from './externo/ExternalCorrectionPage';
+import {ExternalDesignPage} from './externo/ExternalDesignPage';
 
 // Los gráficos se comparten entre Indicadores Comerciales y RRPP.
 const MetricasPage = lazy(() => import('./comercial/MetricasPage').then((m) => ({ default: m.MetricasPage })));
@@ -41,6 +42,7 @@ export function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/externo/contrato" element={<ExternalCorrectionPage talent/>}/>
       <Route path="/externo/correccion" element={<ExternalCorrectionPage/>}/>
+      <Route path="/externo/diseno" element={<ExternalDesignPage/>}/>
       <Route path="/autor/activar" element={<AuthorCredentials/>}/>
       <Route path="/autor/recuperar" element={<AuthorCredentials reset/>}/>
 

@@ -17,7 +17,10 @@ function render(data:PortfolioPage|undefined,url='/?vista=proyectos-creativos',s
  if(failure)client.getQueryCache().build(client,{queryKey:failure==='list'?listKey:detailKey}).setState({status:'error',error:new Error('Consulta QA fallida'),fetchStatus:'idle'});
  const html=renderToStaticMarkup(<QueryClientProvider client={client}><StaticRouter location={url}><CreativePortfolioPage/></StaticRouter></QueryClientProvider>);client.clear();return html;
 }
-function renderDetail(data:CreativeProjectDetail){return renderToStaticMarkup(<StaticRouter location="/?vista=proyectos-creativos"><CreativeQuickViewContent data={data} returnTo="/?vista=proyectos-creativos&selectedProject=project-qa" onConcept={()=>{}}/></StaticRouter>);}
+function renderDetail(data:CreativeProjectDetail){
+ const client=new QueryClient();
+ try{return renderToStaticMarkup(<QueryClientProvider client={client}><StaticRouter location="/?vista=proyectos-creativos"><CreativeQuickViewContent data={data} returnTo="/?vista=proyectos-creativos&selectedProject=project-qa" onConcept={()=>{}}/></StaticRouter></QueryClientProvider>);}finally{client.clear();}
+}
 describe('Proyectos creativos · master-detail y presentación',()=>{
  it('un proyecto con formulario abre la guía como página completa y retira la tabla y el panel lateral',()=>{
   const meetingForm={requestId:'request-qa',projectId:summary.projectId,authorName:'Autora QA',bookTitle:'El amanecer',meetingAt:'2026-12-08T13:00:00Z',hasBrandManual:false,socialNetworks:{},synopsis:'Sinopsis del libro de prueba.',subtitleMode:'none' as const,files:[]};

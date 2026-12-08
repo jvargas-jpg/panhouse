@@ -1,0 +1,1 @@
+export {ExternalDesignPage} from './ExternalDesignJourneyPage';

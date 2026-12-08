@@ -15,5 +15,6 @@ export const chatPresence=pgTable('chat_presence',{
  userId:uuid('user_id').notNull().references(()=>users.id,{onDelete:'cascade'}),clientId:uuid('client_id').notNull(),sessionId:uuid('session_id').notNull(),lastSeen:timestamp('last_seen',{withTimezone:true}).notNull().defaultNow(),
 },t=>({pk:primaryKey({columns:[t.userId,t.clientId]}),recent:index('chat_presence_recent_idx').on(t.userId,t.lastSeen)}));
 export const bookCovers=pgTable('book_covers',{
+ driveUrl:text('drive_url'),
  id:uuid('id').primaryKey().defaultRandom(),projectId:uuid('project_id').notNull().references(()=>proyectos.id,{onDelete:'cascade'}),uploadedBy:uuid('uploaded_by').references(()=>users.id,{onDelete:'set null'}),approvalKey:text('approval_key').notNull(),name:text('name').notNull(),mime:text('mime').notNull(),size:integer('size').notNull(),storageKey:uuid('storage_key').notNull().unique(),sha256:text('sha256').notNull(),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),
 },t=>({project:index('book_covers_project_idx').on(t.projectId,t.createdAt)}));

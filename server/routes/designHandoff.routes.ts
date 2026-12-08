@@ -1,0 +1,37 @@
+import type {FastifyInstance,FastifyRequest} from 'fastify';
+import {z} from 'zod';
+import {requireAuth,requireRole,enforceSessionContext} from '../middleware/auth.middleware.js';
+import {AuthorPortalError} from '../helpers/authorPortal.js';
+import {ErrorDiseno} from '../helpers/diseno.js';
+import {DriveIntegrationError} from '../modules/integrations/google-drive/errors.js';
+import type {CorporateDriveOperation} from '../modules/integrations/google-drive/corporate.js';
+import {env} from '../config/env.js';
+import {deliverDesignSlack,type sendDesignSlackMessage} from '../helpers/designSlack.js';
+import {ensure} from '../helpers/authorPortal.js';
+import {assignDesignContact,listDesignContacts,saveDesignContact,configureDesignSlack,downloadDesignFeedback,requestDesignValidator,specialistDesignContinue,startDesignJourney} from '../helpers/designJourney.js';
+import {designFileSchema,designHandoffStatus,uploadDesignSource,issueDesignLink,externalDesignView,downloadDesignSource,uploadDesignDelivery,completeDesignDelivery} from '../helpers/designHandoff.js';
+const params=z.object({id:z.string().uuid()}),source=z.enum(['sample','manuscript','synopsis']),download=z.enum(['sample','manuscript','synopsis','coverPdf','coverImage']),delivery=z.enum(['cover','sample','manuscript']);
+export async function designHandoffRoutes(app:FastifyInstance,options:{drive?:CorporateDriveOperation;slackSend?:typeof sendDesignSlackMessage}={}){
+ app.addHook('onSend',async(_req,reply,payload)=>{reply.header('Cache-Control','no-store').header('Referrer-Policy','no-referrer').header('X-Content-Type-Options','nosniff');return payload;});
+ app.addHook('onRequest',async req=>{if(!['GET','HEAD'].includes(req.method)&&req.headers.origin&&req.headers.origin!==new URL(env.APP_FRONTEND_URL).origin)throw new AuthorPortalError(403,'Origen no autorizado');});
+ app.setErrorHandler((error,req,reply)=>{if(error instanceof AuthorPortalError||error instanceof ErrorDiseno)return reply.code(error.status).send({error:error.message});if(error instanceof DriveIntegrationError)return reply.code(error.statusCode).send({error:error.message});if(error instanceof z.ZodError)return reply.code(400).send({error:error.issues[0]?.message??'Revisa los archivos de Diseño'});if((error as {code?:string}).code==='23505')return reply.code(409).send({error:'El nombre o la solicitud ya existe. Actualiza los datos existentes.'});req.log.error(error);return reply.code(503).send({error:'No se pudo completar la operación de Diseño. Puedes reintentar.'});});
+ const staff={preHandler:[enforceSessionContext,requireAuth,requireRole('especialista')]};
+ const directory={preHandler:[enforceSessionContext,requireAuth,requireRole('especialista','admin','jefe_area')]};
+ app.get('/diseno/contactos',directory,async()=>({items:await listDesignContacts()}));
+ app.post('/diseno/contactos',directory,async req=>saveDesignContact(z.object({id:z.string().uuid().optional(),name:z.string().trim().min(2).max(120),slackUserId:z.string().max(32).nullable().optional()}).strict().parse(req.body)));
+ app.post('/proyectos/:id/design-handoff/disenador',staff,async req=>assignDesignContact(params.parse(req.params).id,z.object({designerId:z.string().uuid()}).strict().parse(req.body).designerId,req.user!));
+ app.get('/proyectos/:id/design-handoff',staff,async req=>designHandoffStatus(params.parse(req.params).id,req.user!));
+ app.post('/proyectos/:id/design-handoff/archivos/:slot',{...staff,bodyLimit:28_100_000},async req=>{const p=params.extend({slot:source}).parse(req.params);return uploadDesignSource(p.id,p.slot,designFileSchema.parse(req.body),req.user!,options.drive);});
+ app.post('/proyectos/:id/design-handoff/enlace',staff,async req=>{z.object({}).strict().parse(req.body??{});return issueDesignLink(params.parse(req.params).id,req.user!,options.drive);});
+ app.post('/proyectos/:id/design-handoff/enviar',staff,async req=>{z.object({}).strict().parse(req.body??{});ensure(process.env.SLACK_BOT_TOKEN,'Configura la conexión de Slack antes de enviar al diseñador',503);const projectId=params.parse(req.params).id;await issueDesignLink(projectId,req.user!,options.drive);const status=await designHandoffStatus(projectId,req.user!);await deliverDesignSlack(options.slackSend,status.id!);return designHandoffStatus(projectId,req.user!);});
+ app.post('/proyectos/:id/design-handoff/continuar',staff,async req=>{z.object({}).strict().parse(req.body??{});return specialistDesignContinue(params.parse(req.params).id,req.user!);});
+ app.post('/proyectos/:id/design-handoff/solicitar-validador',staff,async req=>{z.object({}).strict().parse(req.body??{});return requestDesignValidator(params.parse(req.params).id,req.user!);});
+ app.post('/proyectos/:id/design-handoff/slack',staff,async req=>configureDesignSlack(params.parse(req.params).id,z.object({destination:z.string().max(32).nullable()}).strict().parse(req.body).destination,req.user!));
+ const bearer=(req:FastifyRequest)=>{const match=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization??'');if(!match)throw new AuthorPortalError(404,'Enlace no disponible');return match[1]!;};
+ app.get('/externo/diseno/:id',async req=>externalDesignView(params.parse(req.params).id,bearer(req)));
+ app.post('/externo/diseno/:id/iniciar',async req=>{z.object({}).strict().parse(req.body??{});return startDesignJourney(params.parse(req.params).id,bearer(req));});
+ app.get('/externo/diseno/:id/comentarios/:slot',async(req,reply)=>{const p=params.extend({slot:delivery}).parse(req.params),file=await downloadDesignFeedback(p.id,bearer(req),p.slot,options.drive);return reply.header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`).type(file.mimeType).send(file.content);});
+ app.get('/externo/diseno/:id/archivos/:slot',async(req,reply)=>{const p=params.extend({slot:download}).parse(req.params),file=await downloadDesignSource(p.id,bearer(req),p.slot,options.drive);return reply.header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`).type(file.mimeType).send(file.content);});
+ app.post('/externo/diseno/:id/entregas/:slot',{bodyLimit:28_100_000},async req=>{const p=params.extend({slot:delivery}).parse(req.params);return uploadDesignDelivery(p.id,bearer(req),p.slot,designFileSchema.parse(req.body),options.drive);});
+ app.post('/externo/diseno/:id/completar',async req=>{z.object({confirm:z.literal(true)}).strict().parse(req.body);return completeDesignDelivery(params.parse(req.params).id,bearer(req));});
+}

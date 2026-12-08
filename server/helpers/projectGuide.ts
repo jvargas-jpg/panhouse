@@ -14,6 +14,7 @@ import { preparationPaths, preparationWelcome } from './preparationPaths.js';
 import { projectPlanning, type PolicyMap } from './planning/projectPlan.js';
 import { policiesFromRows } from './planning/policies.js';
 import { stageTimingId } from './planning/stageTiming.js';
+import {designHandoffStage} from './designHandoff.js';
 import { INITIAL_PREPARATION_DOCUMENTS } from '../../shared/preparationDocuments.js';
 import {editorialTracking} from '../../shared/editorialAssets.js';
 
@@ -190,6 +191,10 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
    const gate = evaluarGateMomentoReunionCreativa({ servicioCodigo: facts.serviceCode, tituloDefinitivo: facts.p.tituloDefinitivo, subtituloDefinitivo: facts.p.subtituloDefinitivo, fechaFeedbackTripa: facts.p.fechaFeedbackTripa });
    requirements = [req('title','Título definitivo confirmado',facts.p.tituloDefinitivo,'proyectos'),req('moment',gate.motivo ?? 'Hito editorial para reunión creativa',gate.desbloqueado,'evaluarGateMomentoReunionCreativa')];
    complete = creativeReady(facts);
+   if(facts.guidedCreative.some(w=>w.requestId===c?.id)){
+    const approved=facts.proposals.find(p=>p.direccionCreativaId===c?.id&&p.fechaAprobadaAutor&&p.fechaAprobadaRrpp);
+    if(approved){requirements.push(req('approved-pdf','PDF aprobado archivado en Diseño / Portada aprobada',facts.creativeFiles.some(f=>f.proposalId===approved.id&&approved.enlace?.includes(f.id)&&f.mimeType==='application/pdf'&&f.driveUrl),'creative_workflow_files'),req('approved-image','Imagen aprobada archivada en Diseño / Portada aprobada',facts.covers.some(image=>image.approvalKey==='concept:'+approved.id&&image.driveUrl),'book_covers'));}
+   }
    const creativeRequest = requests.find(r=>r.tipo==='creativa' && ['pendiente','en_revision'].includes(r.estado));
    const proposal=facts.proposals.filter(p=>p.direccionCreativaId===c?.id).sort((a,b)=>b.createdAt.getTime()-a.createdAt.getTime())[0];
    waiting = c?.fechaBriefEnviadoAutor && !c.fechaBriefAprobadoAutor ? 'Autor' : c?.fechaBriefAprobadoAutor && proposal ? !proposal.fechaAprobadaRrpp?'RRPP':proposal.fechaEnviadaAutor&&!proposal.fechaAprobadaAutor?'Autor':proposal.fechaAprobadaAutor&&!complete?'Líder Creativo':null : c && (!c.briefEnlace || c.fechaBriefAprobadoAutor && !complete) || !c && creativeRequest ? 'Líder Creativo' : null;
@@ -231,6 +236,30 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
    if(waiting==='Autor')dueAt=iso(v?.feedbackAutorDueAt);
    if(v?.enlace)delivery={receivedAt:iso(v.entregadoEn),url:v.enlace,label:`Versión ${v.numero} de Diseño`};
    action={kind:'native',label:currentStep,targetId:d?.id,designType:missingDesign};
+   if(!facts.designs.length||facts.works.some(w=>w.tipo==='diseno'&&w.businessKey?.startsWith('portal:'))){
+    const handoff=designHandoffStage(facts),row=handoff.row;
+    requirements=handoff.requirements.map((r,i)=>req('design-ready-'+i,r.label,r.satisfied,'Creativa / Corrección / Drive'));
+    complete=['cubierta_extendida','diagramacion'].every(type=>!!facts.designs.find(d=>d.tipo===type)?.cerradoEn);
+    waiting=row?.issuedAt&&!row.completedAt?'Diseñador externo':null;
+    currentStep=complete?'Diseño y diagramación completados':row?.completedAt?'Revisar V0 Cubierta y V0 Tripa':row?.issuedAt?'Esperar entrega del diseñador':'Preparar los archivos y generar enlace para el diseñador';
+    canAct=!complete&&!waiting&&handoff.ready;
+    instruction='El Especialista sube muestra, tripa completa y sinopsis. El diseñador descarga estos archivos y la portada aprobada y entrega V0 Cubierta y V0 Tripa en PDF o Word.';
+    steps=[step('material','Preparar archivos para Diseño',requirements),step('link','Compartir enlace con el diseñador',[req('link','Enlace de entrega generado',row?.issuedAt,'design_handoffs')]),step('v0','Recibir V0 Cubierta y V0 Tripa',[req('v0','El diseñador completó y envió ambas entregas',row?.completedAt,'design_handoffs')])];
+    requestedAt=iso(row?.issuedAt);waitingSince=waiting?requestedAt:null;action={kind:'native',label:currentStep};
+    if(row?.journey){
+     const j=row.journey,approved=(['cover','sample'] as const).every(s=>j.reviews[s]?.at(-1)?.status==='approved'),latest=j.manuscriptVersions?.at(-1),q=latest?facts.quality.find(q=>q.id===latest.validationId):undefined;
+     complete=!!q?.aprobado;const validatorAssigned=assignments.some(a=>a.a.tipo==='validador'&&a.a.workItemId===(q?.workItemId??j.validatorWorkId));
+     waiting=complete?null:!approved?'Diseñador / Autor':!j.validatorRequestedAt?null:!validatorAssigned?'Jefatura':latest&&!q?.revisadoEn?'Validador':'Diseñador externo';
+     currentStep=complete?'Tripa validada':!approved?j.startedAt?'Cubierta y muestra en revisión del Autor':'Esperar inicio del diseñador':!j.specialistContinuedAt?'Continuar después de la aprobación del Autor':!j.validatorRequestedAt?'Solicitar Validador':!validatorAssigned?'Esperar asignación de Validador':latest?q?.revisadoEn?'Diseñador aplicando comentarios':q?.iniciadoEn?'Validador revisando V'+latest.number:'Esperando respuesta del Validador':'Diseñador preparando V0 Tripa';
+     canAct=!complete&&approved&&!j.validatorRequestedAt;
+     instruction='El Autor aprueba cubierta y muestra. Luego el Especialista solicita Validador a Jefatura mientras el diseñador prepara la tripa completa desde su nueva bienvenida.';
+     steps=[step('initial','Cubierta y muestra aprobadas por el Autor',[req('author-design','Ambos archivos aprobados',approved,'approval_requests')]),step('validator','Solicitar y asignar Validador',[req('request-validator','Validador solicitado',j.validatorRequestedAt,'design_handoffs')]),step('tripa','Revisar versiones de la tripa',[req('tripa-approved','Tripa aprobada por el Validador',complete,'ficha_calidad_fases')])];
+     action={kind:'native',label:currentStep};
+    }
+    assignee=facts.designContacts[0]?.name??assignee;
+    const setup=!row||!!row.journey&&!row.issuedAt||!row.journey&&!row.completedAt&&!Object.keys(row.deliveries).length&&!facts.versions.length;
+    if(setup){waiting=null;canAct=handoff.ready;currentStep=row?.designerId?'Preparar archivos y enviar por Slack':'Elegir diseñador';instruction='Elige al diseñador, prepara los archivos y envía su guía por Slack. Después verás el seguimiento del Autor y el diseñador.';steps=[step('designer','Elegir diseñador',[req('designer','Diseñador seleccionado',row?.designerId,'design_handoffs')]),step('material','Preparar archivos',[req('files','Muestra, tripa y sinopsis preparadas',(['sample','manuscript','synopsis'] as const).every(s=>row?.sources[s]),'design_handoffs')]),step('tracking','Autor y diseñador',[req('sent','Invitación preparada para Slack',row?.issuedAt,'design_handoffs')])];action={kind:'native',label:currentStep};}
+   }
   } else if (['calidad','validacion_cubierta'].includes(process.tipo)) {
    const version=currentDesignVersion(facts,process.tipo==='calidad'?'diagramacion':'cubierta_extendida');
    const coverWork=version?facts.works.find(w=>w.tipo==='validacion_cubierta'&&w.businessKey===version.id):undefined;
@@ -304,7 +333,7 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
   if(!complete && !waiting && !canAct && requirements.every(r=>r.satisfied)) requirements.push(req('operation',process.motivoNoIniciado ?? 'Este proceso no tiene una operación pendiente para el Especialista',false,'proceso canónico'));
   if (!steps.length) steps = [step(process.tipo,currentStep,requirements)];
   const state = complete ? 'Completado' : waiting ? 'Esperando tercero' : !canAct && requirements.some(r=>!r.satisfied) ? 'Bloqueado' : process.trabajos.length ? 'En curso' : 'Disponible';
-  paths.push({ correctionExternal:process.tipo==='correccion'&&((facts.externalCorrections?.length??0)>0||!facts.correction.length),id: process.tipo, label: process.nombre, state, currentStep, instruction, responsible: waiting ?? (canAct ? 'Especialista' : person), waitingFor: waiting, requirements, steps,editorialTracking:tracking,
+  paths.push({designHandoff:process.tipo==='diseno'&&(!facts.designs.length||facts.works.some(w=>w.tipo==='diseno'&&w.businessKey?.startsWith('portal:'))),correctionExternal:process.tipo==='correccion'&&((facts.externalCorrections?.length??0)>0||!facts.correction.length),id: process.tipo, label: process.nombre, state, currentStep, instruction, responsible: waiting ?? (canAct ? 'Especialista' : person), waitingFor: waiting, requirements, steps,editorialTracking:tracking,
    requestedAt, assignedAt, assignee, waitingSince:waiting?waitingSince:null, dueAt:complete?null:dueAt, delivery,
    blockingReasons:state==='Bloqueado'?requirements.filter(r=>!r.satisfied).map(r=>r.label):[],
    canContinue: requirements.every(r=>r.satisfied) && !waiting && editable && !unsafeHistory && (canAct || complete),

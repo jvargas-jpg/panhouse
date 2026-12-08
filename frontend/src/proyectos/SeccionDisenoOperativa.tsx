@@ -11,7 +11,7 @@ const campo = 'min-w-0 w-full rounded-lg border border-gray-200 bg-white px-3 py
 const boton = 'ph-button ph-button-primary disabled:opacity-50';
 export const fechaHora = (s: string | null) => s ? new Date(s).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' }) : 'Sin pautar';
 function ErrorAccion({ error }: { error: unknown }) { return error ? <p role="alert" className="text-sm text-red-700">{error instanceof Error ? error.message : 'No se pudo guardar'}</p> : null; }
-export function TarjetaDiseno({ trabajo: t, modo = 'operativo', readOnly=false }: { trabajo: TrabajoDiseno; modo?: 'operativo' | 'creativa' | 'interna'; readOnly?:boolean }) {
+export function TarjetaDiseno({ trabajo: t, modo = 'operativo', readOnly=false,portalDelivery=false }: { trabajo: TrabajoDiseno; modo?: 'operativo' | 'creativa' | 'interna'; readOnly?:boolean;portalDelivery?:boolean }) {
   const { data: user } = useMe();
   const qc = useQueryClient();
   const [enlace, setEnlace] = useState('');
@@ -30,7 +30,7 @@ export function TarjetaDiseno({ trabajo: t, modo = 'operativo', readOnly=false }
       <StatusBadge tone={t.plazo === 'vencido' && !t.cerradoEn ? 'danger' : undefined}>{t.cerradoEn ? 'Entregado / aprobado' : v?.feedbackEn ? 'Necesita ajustes' : t.estado.replaceAll('_', ' ')}</StatusBadge>
     </header>
     <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3"><div><dt className="text-xs text-gray-500">Vencimiento pautado</dt><dd>{fechaHora(t.dueAt)}</dd></div><div><dt className="text-xs text-gray-500">Referencia del Manual</dt><dd>{t.diasReferencia ? `${t.diasReferencia} días` : 'Requiere definición'} · calendario por confirmar</dd></div><div><dt className="text-xs text-gray-500">Versión activa</dt><dd>{v ? `V${v.numero} · ${fechaHora(v.entregadoEn)}` : 'Pendiente de entrega'}</dd></div></dl>
-    {esEspecialista && <ExternalDesignProvider designId={t.id} kind={t.tipo} name={t.externalProviderName} email={t.externalProviderEmail}/>}
+    {esEspecialista && !portalDelivery && <ExternalDesignProvider designId={t.id} kind={t.tipo} name={t.externalProviderName} email={t.externalProviderEmail}/>}
     <p className="mt-3 text-sm text-gray-600">Diseño aliado: {t.externalProviderName ?? t.disenadorNombre ?? 'Pendiente de configurar'}</p>
     <nav aria-label="Fuentes del trabajo" className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm text-tinta underline">
       {[[t.fuenteUrl, 'Archivo fuente'], [t.briefEnlace, 'Brief aprobado'], [t.recursoConceptoPdfUrl, 'Concepto aprobado'], [t.recursoImagenUrl, 'Recursos creativos']].map(([url, texto]) => <a key={texto} href={url} target="_blank" rel="noreferrer">{texto}</a>)}
@@ -51,6 +51,7 @@ export function TarjetaDiseno({ trabajo: t, modo = 'operativo', readOnly=false }
     </div>}
     {modo !== 'operativo' && v && !v.feedbackEn && !t.cerradoEn && !(modo === 'creativa' ? t.revisionCreativaResultado : v.aprobadaInternaEn) && <div className="mt-4 space-y-2"><label className="block text-xs text-gray-600">Observaciones de revisión<textarea className={campo} value={feedback} onChange={e => setFeedback(e.target.value)} /></label><div className="flex flex-wrap gap-2"><button className={boton} disabled={accion.isPending} onClick={() => accion.mutate(() => revisarCubierta(t.id, v.id, true, undefined, modo === 'interna'))}>Aprobar {modo === 'creativa' ? 'verificación creativa' : 'corrección interna e identidad'}</button><button className={boton} disabled={!feedback.trim() || accion.isPending} onClick={() => accion.mutate(() => revisarCubierta(t.id, v.id, false, feedback, modo === 'interna'))}>Devolver con correcciones</button></div></div>}
     <ErrorAccion error={accion.error} />
+    {portalDelivery&&esEspecialista&&t.tipo==='diagramacion'&&v&&!v.feedbackEn&&!v.handoffEn&&<button className={boton} disabled={accion.isPending} onClick={()=>accion.mutate(()=>coordinarDiseno(t.id,v.id,{accion:'handoff_calidad'}))}>Enviar tripa diagramada a Calidad</button>}
     {t.versiones.length > 1 && <details className="mt-4 text-sm"><summary className="cursor-pointer text-gray-500">Historial de versiones ({t.versiones.length})</summary><ul className="mt-2 space-y-2">{t.versiones.map(h => <li key={h.id} className="break-words"><a className="underline" href={h.enlace} target="_blank" rel="noreferrer">V{h.numero}</a> · {fechaHora(h.entregadoEn)}{h.feedback ? ` · ${h.feedback}` : ''}</li>)}</ul></details>}
   </article>;
 }
@@ -69,12 +70,12 @@ function Solicitar({ proyectoId, initialType='muestra_diagramacion' }: { proyect
     <button className={boton} disabled={!confirmada || mutation.isPending}>Solicitar Diseño</button><ErrorAccion error={mutation.error || cs.error} />
   </form>;
 }
-export function SeccionDisenoOperativa({ proyectoId, readOnly=false, focus }: { proyectoId: string; readOnly?:boolean; focus?:{targetId?:string;designType?:TipoDiseno} }) {
+export function SeccionDisenoOperativa({ proyectoId, readOnly=false, focus,portalDelivery=false }: { proyectoId: string; readOnly?:boolean; focus?:{targetId?:string;designType?:TipoDiseno};portalDelivery?:boolean }) {
   const { data: user } = useMe(); const roles = ['especialista', 'disenador', 'jefe_area', 'validador'];
   const q = useQuery({ queryKey: ['diseno', 'proyecto', proyectoId], queryFn: () => fetchDisenos(proyectoId), enabled: !!user && roles.includes(user.rol) });
   if (!user || !roles.includes(user.rol)) return null;
   if(focus&&!readOnly)return <section className="pg-form">{!focus.targetId?<Solicitar key={focus.designType} proyectoId={proyectoId} initialType={focus.designType}/>:<>{q.isPending&&<p role="status">Consultando el entregable…</p>}<ErrorAccion error={q.error}/>{q.data?.trabajos.filter(t=>t.id===focus.targetId).map(t=><TarjetaDiseno key={t.id} trabajo={t}/>)}</>}</section>;
-  return <section className="min-w-0 w-full p-4 sm:p-6"><h2 className="mb-4 text-xl font-bold text-tinta">Diseño y diagramación</h2>{!readOnly && user.rol === 'especialista' && <Solicitar proyectoId={proyectoId} />}{q.isLoading && <p>Cargando trabajos…</p>}<ErrorAccion error={q.error} />{q.data?.trabajos.length === 0 && <p className="text-sm text-gray-500">Todavía no hay trabajos solicitados.</p>}<div className="space-y-4">{q.data?.trabajos.map(t => <TarjetaDiseno key={t.id} trabajo={t} readOnly={readOnly} />)}</div></section>;
+  return <section className="min-w-0 w-full p-4 sm:p-6"><h2 className="mb-4 text-xl font-bold text-tinta">Diseño y diagramación</h2>{!portalDelivery && !readOnly && user.rol === 'especialista' && <Solicitar proyectoId={proyectoId} />}{q.isLoading && <p>Cargando trabajos…</p>}<ErrorAccion error={q.error} />{q.data?.trabajos.length === 0 && <p className="text-sm text-gray-500">Todavía no hay trabajos solicitados.</p>}<div className="space-y-4">{q.data?.trabajos.map(t => <TarjetaDiseno key={t.id} trabajo={t} readOnly={readOnly} portalDelivery={portalDelivery} />)}</div></section>;
 }
 export function RevisionesCubiertaPanel({ interna = false }: { interna?: boolean }) {
   const q = useQuery({ queryKey: ['diseno', 'revisiones', interna], queryFn: () => fetchDisenos(undefined, true) });

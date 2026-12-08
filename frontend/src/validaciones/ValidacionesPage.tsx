@@ -8,8 +8,8 @@ import { apiFetch } from '../lib/api';
 import { Dialog } from '../design-system/Dialog';
 import './validaciones.css';
 
-export interface ValidationRow extends ValidationWorkIdentity { id: string; projectId?: string; title: string; author: string; phase: string; round: number; version: string; dueAt: string | null; pages: number | null; provider: string | null; validator: string | null; requested: boolean; assigned: boolean; status: string }
-export interface ValidationDetail extends ValidationWorkIdentity { id: string; title: string; author: string; phase: string; phaseNumber: number; collectionName?: string | null; round: number; version: string; dueAt: string | null; provider: string | null; assignmentId: string; started: boolean; canApprove: boolean; upload: { name: string; fileId: string } | null; materials: { label: string; url: string; role: string }[] }
+export interface ValidationRow extends ValidationWorkIdentity { id: string; projectId?: string; title: string; author: string; phase: string; round: number; version: string; dueAt: string | null; pages: number | null; provider: string | null; validator: string | null; requested: boolean; assigned: boolean; status: string; waitingForDesign?: boolean; designJourney?: boolean }
+export interface ValidationDetail extends ValidationWorkIdentity { id: string; title: string; author: string; phase: string; phaseNumber: number; collectionName?: string | null; round: number; version: string; dueAt: string | null; provider: string | null; assignmentId: string; started: boolean; canApprove: boolean; upload: { name: string; fileId: string } | null; materials: { label: string; url: string; role: string }[]; waitingForDesign?: boolean; designJourney?: boolean }
 export const validationKey = ['validaciones'];
 export const command = <T,>(path: string, body?: unknown) => apiFetch<T>('/validaciones' + path, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
 export function ValidationReview({ detail: d, refresh }: { detail: ValidationDetail; refresh: () => void }) {
@@ -19,7 +19,7 @@ export function ValidationReview({ detail: d, refresh }: { detail: ValidationDet
  const collection = useMutation({ mutationFn: () => command(`/${d.id}/coleccion`, { motivo: collectionReason }) });
  const [uploadKey, setUploadKey] = useState(() => crypto.randomUUID());
  const [decisionKey] = useState(() => crypto.randomUUID());
- useEffect(() => { command(`/${d.id}/iniciar`).then(refresh).catch(e => setError(e.message)); }, [d.id]);
+ useEffect(() => { if(!d.started)command(`/${d.id}/iniciar`).then(refresh).catch(e => setError(e.message)); }, [d.id]);
  const filename = `${d.version}_${d.workType === 'REVISION_CUBIERTA' ? 'CUBIERTA' : `F${d.phaseNumber}`}_R${d.round}_correcciones_a_aplicar_${uploadKey}.${extension}`;
  async function receive(file?: File) {
   if (!file || busy || decision.isPending) return;
@@ -49,6 +49,11 @@ export function ValidationReview({ detail: d, refresh }: { detail: ValidationDet
   {confirm && <Dialog title="Confirmar validación" busy={decision.isPending} onClose={() => setConfirm(false)}><div className="vr-confirm"><p>Estás confirmando que la versión {d.version} incorpora correctamente todos los comentarios pendientes.</p><p>Esta decisión cerrará la ronda actual de validación.</p><button autoFocus className="vr-secondary" disabled={decision.isPending} onClick={() => setConfirm(false)}>Cancelar</button><button className="vr-primary" disabled={decision.isPending} onClick={() => decision.mutate('todos_aplicados')}>Confirmar validación</button>{decision.error && <p role="alert">{decision.error.message}</p>}</div></Dialog>}
  </article>;
 }
+export function ValidationGuide({detail:d,refresh}:{detail:ValidationDetail;refresh:()=>void}){
+ const start=useMutation({mutationFn:()=>command(`/${d.id}/iniciar`),onSuccess:refresh});
+ if(!d.waitingForDesign&&(!d.designJourney||d.started))return <ValidationReview key={d.assignmentId} detail={d} refresh={refresh}/>;
+ return <article className="vr-review" aria-label="Guía del Validador"><header><p className="vr-eyebrow">TU GUÍA DE VALIDACIÓN</p><h2>{d.started?'Esperando archivos del diseñador':'Bienvenido a la validación de este libro'}</h2><h3>{d.title}</h3><p>{d.author}</p></header><section><p>Jefatura te asignó como Validador. El Autor ya aprobó la cubierta extendida y la muestra de diagramación.</p><p>Revisa la tripa diagramada, envía tus comentarios en PDF o Word y comprueba los ajustes en cada nueva versión. Cuando todo esté correcto, aprueba la entrega.</p><p role="status">{d.waitingForDesign?'Esperando archivos del diseñador. Aparecerán aquí automáticamente cuando envíe V0 Tripa.':`${d.version} ya está disponible. Continúa para descargar los archivos y comenzar la revisión.`}</p>{!d.started&&<button className="vr-primary" disabled={start.isPending} onClick={()=>start.mutate()}>{start.isPending?'Comenzando…':'Continuar →'}</button>}{start.error&&<p role="alert">{start.error.message}</p>}</section></article>;
+}
 export function ValidacionesPage() {
  const cache = useQueryClient(), [params, setParams] = useSearchParams();
  const query = useQuery({ queryKey: validationKey, queryFn: () => apiFetch<{ items: ValidationRow[] }>('/validaciones/'), refetchInterval: 15000 });
@@ -61,10 +66,10 @@ export function ValidacionesPage() {
   <main className="vr-page"><header className="vr-heading"><p className="vr-eyebrow">Validadores</p><h1>Validaciones</h1><p>{items.length ? `${items.length} validaciones requieren tu atención` : 'No tienes validaciones pendientes.'}</p></header>
    {query.isPending && <p role="status">Consultando trabajos asignados…</p>}{query.error && <p role="alert">{query.error.message}</p>}
    <div className="vr-workspace"><ValidationInbox items={items} selectedId={id} onSelect={id => setParams({ validacion: id })}/>
-   <div>{detail.isFetching && !detail.data && id && <p role="status">Abriendo revisión…</p>}{detail.error && <p role="alert">{detail.error.message}</p>}{detail.data && items.some(i => i.id === detail.data.id) && <ValidationReview key={detail.data.assignmentId} detail={detail.data} refresh={refresh}/>}</div></div>
+   <div>{detail.isFetching && !detail.data && id && <p role="status">Abriendo revisión…</p>}{detail.error && <p role="alert">{detail.error.message}</p>}{detail.data && items.some(i => i.id === detail.data.id) && <ValidationGuide key={detail.data.assignmentId} detail={detail.data} refresh={refresh}/>}</div></div>
   </main></CrmSidebarLayout>;
 }
 
 export function ValidationInbox({ items, selectedId, onSelect }: { items: ValidationRow[]; selectedId?: string; onSelect: (id: string) => void }) {
- return <aside className="vr-inbox"><h2>Trabajos asignados</h2>{items.map(i => <button key={i.id} className={`vr-job ${i.id === selectedId ? 'vr-selected' : ''}`} onClick={() => onSelect(i.id)}><strong>{i.author} — {i.title}</strong><span>{validationWorkLabel(i)}</span><span>Versión recibida: {i.version}</span>{i.pages && <span>{i.pages} páginas</span>}{i.provider && <span>Diseño aliado: {i.provider}</span>}{i.dueAt && <span>Entrega: {date(i.dueAt)}</span>}<b>Revisar →</b></button>)}{!items.length && <p>Los trabajos aparecerán aquí cuando Jefatura te asigne una revisión o Diseño entregue una nueva versión.</p>}</aside>;
+ return <aside className="vr-inbox"><h2>Trabajos asignados</h2>{items.map(i => <button key={i.id} className={`vr-job ${i.id === selectedId ? 'vr-selected' : ''}`} onClick={() => onSelect(i.id)}><strong>{i.author} — {i.title}</strong><span>{validationWorkLabel(i)}</span><span>{i.waitingForDesign?'Esperando archivos del diseñador':`Versión recibida: ${i.version}`}</span>{i.pages && <span>{i.pages} páginas</span>}{i.provider && <span>Diseño aliado: {i.provider}</span>}{i.dueAt && <span>Entrega: {date(i.dueAt)}</span>}<b>{i.waitingForDesign?'Abrir guía →':'Revisar →'}</b></button>)}{!items.length && <p>Los trabajos aparecerán aquí cuando Jefatura te asigne una revisión o Diseño entregue una nueva versión.</p>}</aside>;
 }

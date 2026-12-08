@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { db, pool } from '../../server/db/client.js';
 
 const TABLAS = [
+  'design_contacts',
   'planning_policies',
   'planning_time_segments',
   'project_drive_folders',

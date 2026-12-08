@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { db } from '../server/db/client.js';
-import { authorMailOutbox, chatAttachments, chatMessages, chatPresence, fichaDisenoPropuestas, fichasTrazabilidad, notificaciones, projectAssignments, proyectos, proyectosAutores, users } from '../server/db/schema/index.js';
+import { authorMailOutbox, chatAttachments, chatMessages, chatPresence, externalIntegrations, fichaDisenoPropuestas, fichasTrazabilidad, notificaciones, projectAssignments, projectDriveFolders, projectDriveWorkspaces, proyectos, proyectosAutores, users } from '../server/db/schema/index.js';
 import { currentBookCover } from '../server/helpers/bookCovers.js';
 import { buildApp } from '../server/app.js';
 import { createSession, destroySession, type AuthenticatedUser } from '../server/helpers/session.js';
@@ -15,17 +15,29 @@ import { savePrivateMedia, validMediaSignature } from '../server/helpers/private
 import { limpiarBaseDeDatos } from './helpers/db.js';
 import { crearProyectoDePrueba } from './helpers/fixtures.js';
 import { CHAT_LIMITS } from '../shared/messenger.js';
-const app=buildApp();let storage:string;
+import type {CorporateDriveOperation} from '../server/modules/integrations/google-drive/corporate.js';
+let coverIntegration:typeof externalIntegrations.$inferSelect;
+const coverDrive:CorporateDriveOperation=async callback=>callback({integration:coverIntegration,storage:{
+ listFolders:async(input:{parentFolderId:string})=>[{name:'Portada aprobada',providerFileId:'approved-'+input.parentFolderId,parents:[input.parentFolderId]}],
+ uploadFile:async(file:any)=>{for await(const _chunk of file.content){}return {providerFileId:randomUUID(),webViewLink:'https://drive.google.com/file/d/cover/view'};},
+ deleteFileOrFolder:async()=>{},
+} as any});
+const app=buildApp({creativeDrive:coverDrive});let storage:string;
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5XcAAAAASUVORK5CYII=','base64');
 async function account(role:'autor'|'especialista'|'editor'='especialista',autorId:string|null=null){
  const u:AuthenticatedUser={id:randomUUID(),nombre:role+' QA',email:randomUUID()+'@qa.test',rol:role,autorId};await db.insert(users).values({...u,passwordHash:'session-only'});const token=await createSession(u.id);return {...u,token,cookie:'panhouse_sid='+token};
 }
-async function fixture(){const specialist=await account(),p=await crearProyectoDePrueba({especialistaId:specialist.id}),author=await account('autor',p.autorId);const [contact]=await chatContacts(author);return {p,specialist,author,id:contact!.id};}
+async function fixture(){
+ const specialist=await account(),p=await crearProyectoDePrueba({especialistaId:specialist.id}),author=await account('autor',p.autorId);const [contact]=await chatContacts(author);
+ const [workspace]=await db.insert(projectDriveWorkspaces).values({projectId:p.id,integrationId:coverIntegration.id,storageContextId:coverIntegration.storageContextId,projectsRootFolderId:'root',rootFolderId:'project-'+p.id,rootFolderUrl:'https://drive.google.com/drive/folders/project',templateKey:'SE',templateVersion:'1',plan:[],status:'READY',readyAt:new Date()}).returning();
+ await db.insert(projectDriveFolders).values({workspaceId:workspace!.id,key:'DESIGN',driveFolderId:'design-'+p.id,driveUrl:'https://drive.google.com/drive/folders/design-'+p.id,displayName:'Diseño',templatePath:'Diseño',status:'READY'});
+ return {p,specialist,author,id:contact!.id};
+}
 const call=(method:'GET'|'POST'|'DELETE',url:string,cookie:string,payload?:string|Buffer|Record<string,unknown>,headers:Record<string,string>={})=>app.inject({method,url,headers:{cookie,...headers},...(payload===undefined?{}:{payload})});
 const send=(id:string,cookie:string,text='Hola',attachmentIds:string[]=[],clientKey=randomUUID())=>call('POST','/api/chat/conversations/'+id+'/messages',cookie,{text,attachmentIds,clientKey});
 const upload=(id:string,cookie:string,payload=png,mime='image/png')=>call('POST','/api/chat/conversations/'+id+'/attachments?'+new URLSearchParams({name:'foto.png',mime}),cookie,payload,{'content-type':'application/octet-stream'});
 beforeAll(async()=>{storage=await mkdtemp(join(tmpdir(),'panhouse-messenger-test-'));process.env.PANHOUSE_MEDIA_DIR=storage;await app.ready();});
-beforeEach(limpiarBaseDeDatos);
+beforeEach(async()=>{await limpiarBaseDeDatos();[coverIntegration]=await db.insert(externalIntegrations).values({provider:'google_drive',status:'connected',encryptedRefreshToken:'mock'}).returning() as [typeof externalIntegrations.$inferSelect];});
 afterAll(async()=>{await app.close();delete process.env.PANHOUSE_MEDIA_DIR;if(dirname(storage)!==tmpdir()||!basename(storage).startsWith('panhouse-messenger-test-'))throw new Error('Unexpected test storage');await rm(storage,{recursive:true,force:true});});
 describe('Mensajería privada entre Autor y Especialista',()=>{
  it('limita contactos y conversaciones a los libros propios, con autenticación, rol y origen',async()=>{

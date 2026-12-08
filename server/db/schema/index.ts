@@ -44,3 +44,4 @@ export * from './editorialAssets.js';
 export * from './externalCorrection.js';
 export * from './creativeMeetings.js';
 export * from './creativeWorkflow.js';
+export * from './designHandoff.js';

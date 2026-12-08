@@ -19,7 +19,7 @@ export class GoogleDriveAdapter implements ProjectDriveStorageProvider {
   constructor(auth:OAuth2Client) { this.client=drive({version:'v3',auth,timeout:15000,retry:false}); }
   async pinAuthorRevision(fileId:string){
     const file=(await this.client.files.get({fileId,supportsAllDrives:true,fields:'headRevisionId,mimeType,trashed,size'})).data;
-    if(file.trashed||!file.headRevisionId||!['application/pdf','image/png','image/jpeg','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(file.mimeType??'')||Number(file.size??0)>50*1024*1024)throw new Error('Comparte un PDF o imagen de hasta 50 MB para conservar una revisión exacta.');
+    if(file.trashed||!file.headRevisionId||!['application/pdf','image/png','image/jpeg','image/webp','image/gif','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(file.mimeType??'')||Number(file.size??0)>50*1024*1024)throw new Error('Comparte un PDF, Word o imagen de hasta 50 MB para conservar una revisión exacta.');
     await this.client.revisions.update({fileId,revisionId:file.headRevisionId,requestBody:{keepForever:true}});
     return {revisionId:file.headRevisionId,mimeType:file.mimeType!};
   }

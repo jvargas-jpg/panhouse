@@ -67,6 +67,7 @@ export async function requestValidator(id: string, actor: Actor, operate: Corpor
  return db.transaction(async tx => {
   const c = await lockValidation(tx, id, actor); await current(c, tx);
   validationEnsure(!c.q.revisadoEn, 'Ronda cerrada');
+  if(c.q.validatorRequestedAt)return {ok:true};
   validationEnsure(c.d.externalProviderEmail, 'Configura el servicio externo de Diseño antes de solicitar Validador');
   if (!c.v.driveFileId || !c.v.driveRevisionId) {
    const { w, folder } = await workspace(c.p.id, 'DESIGN_REVIEW_VERSIONS');
@@ -105,6 +106,7 @@ export async function requestCoverValidator(designId: string, actor: Actor, oper
 }
 export async function assignValidator(id: string, validatorId: string, dueAt: string | undefined, actor: Actor) {
  validationEnsure(actor.rol === 'jefe_area', 'Solo Jefatura asigna Validadores', 403);
+ if(await (await import('./designJourney.js')).assignDesignPreflight(id,validatorId,actor,dueAt))return {ok:true};
  return db.transaction(async tx => {
   const c = await lockValidation(tx, id, actor); await current(c, tx);
   validationEnsure(c.q.validatorRequestedAt && !c.q.revisadoEn, 'Solicita Validador antes de asignar');
@@ -122,6 +124,7 @@ export async function assignValidator(id: string, validatorId: string, dueAt: st
  });
 }
 export async function startValidation(id: string, actor: Actor) {
+ const welcome=await (await import('./designJourney.js')).designValidatorWelcome(id,actor,true);if(welcome)return {ok:true};
  return db.transaction(async tx => {
   const c = await lockValidation(tx, id, actor); await current(c, tx);
   validationEnsure(actor.rol === 'validador' && !c.q.revisadoEn, 'La ronda no admite revisión');
@@ -187,6 +190,7 @@ export async function uploadValidation(id: string, input: { name: string; conten
  });
 }
 async function commentsPrecede(tx: Tx, c: Context, previous?: typeof disenoVersiones.$inferSelect) {
+ const portal=await tx.execute(sql`SELECT id FROM design_handoffs WHERE layout_design_id=${c.d.id} AND journey IS NOT NULL`);if(portal.rows.length)return true;
  if (c.v.numero <= 0 || !previous?.feedbackArchivoUrl || !previous.feedbackEn) return false;
  if (c.isCover) {
   const [work] = await tx.select().from(workItems).where(and(eq(workItems.proyectoId, c.p.id), eq(workItems.tipo, 'validacion_cubierta'), eq(workItems.businessKey, previous.id)));
@@ -209,12 +213,13 @@ export async function decideValidation(id: string, input: { result: 'comentarios
   if (approved) validationEnsure(await commentsPrecede(tx, c, previous), 'Disponible al revisar una versión posterior generada después de tus comentarios.');
   else {
    validationEnsure(c.q.commentsUpload?.assignmentId === c.assignment.id, 'Sube primero el archivo con tus comentarios.');
-   validationEnsure(c.d.externalProviderEmail, 'El Especialista debe configurar el proveedor externo de Diseño');
+   validationEnsure(c.d.externalProviderEmail||(await tx.execute(sql`SELECT id FROM design_handoffs WHERE layout_design_id=${c.d.id} AND journey IS NOT NULL`)).rows.length, 'El Especialista debe configurar el proveedor externo de Diseño');
   }
   const now = new Date(), url = !approved ? `https://drive.google.com/file/d/${c.q.commentsUpload!.fileId}/view` : null;
   const [person] = await tx.select().from(users).where(eq(users.id, actor.id));
   await saveValidationRound(tx, c, { aprobado: approved, decisionKey: input.key, iniciadoEn: c.q.iniciadoEn ?? now, iniciadoPorId: c.q.iniciadoPorId ?? actor.id, revisadoEn: now, revisadoPorId: actor.id, nombreQuienRecibe: person?.nombre, comentariosUrl: url, cantidadComentarios: approved ? 0 : input.comments ?? null, observaciones: input.observations ?? null });
   await transicionarWorkItemPorId(tx, c.q.workItemId!, 'completado');
+  if(approved){const portal=await tx.execute(sql`UPDATE design_handoffs SET completed_at=${now} WHERE layout_design_id=${c.d.id} AND journey IS NOT NULL RETURNING id`);if(portal.rows[0]){const {queueDesignSlack}=await import('./designSlack.js');await queueDesignSlack(tx,String(portal.rows[0].id),`validator-approved:${id}`,`${c.q.pdfVersion} Tripa fue aprobada por el Validador. La revisión está completada.`);}}
   if (!approved) {
    await tx.update(disenoVersiones).set({ feedback: input.observations ?? 'Aplicar comentarios del Validador', feedbackArchivoUrl: url, feedbackEn: now, cantidadComentarios: input.comments ?? null }).where(eq(disenoVersiones.id, c.v.id));
    await tx.update(disenos).set({ cerradoEn: null }).where(eq(disenos.id, c.d.id));
@@ -227,8 +232,10 @@ export async function decideValidation(id: string, input: { result: 'comentarios
      if (review && !['completado','cancelado'].includes(review.estado)) await transicionarWorkItemPorId(tx, reviewId, 'cancelado');
     }
    }
+   const portal=await tx.execute(sql`SELECT id FROM design_handoffs WHERE layout_design_id=${c.d.id} AND journey IS NOT NULL`);
+   if(portal.rows[0]){const {queueDesignSlack}=await import('./designSlack.js');await queueDesignSlack(tx,String(portal.rows[0].id),`validator-feedback:${id}`,`El Validador envió comentarios de ${c.q.pdfVersion}. Ingresa para descargar el archivo y subir V${c.v.numero+1} Tripa.`);}else{
    const { folder } = await workspace(c.p.id, 'DESIGN_REVIEW_VERSIONS');
-   await tx.insert(validationDeliveryOutbox).values({ ...(c.isCover ? { versionId: c.v.id } : { phaseId: id }), recipient: c.d.externalProviderEmail!, subject: `${c.p.tituloDefinitivo?.trim() || c.p.titulo || c.p.codigo}: aplicar comentarios ${c.q.pdfVersion}`, message: `Aplica los comentarios de ${contextLabel(c)}, ronda ${c.q.ronda}.\n${url}\nEntrega un archivo nuevo ${c.isCover ? 'Cubierta_' : ''}V${c.v.numero + 1}.pdf en:\nhttps://drive.google.com/drive/folders/${folder.driveFolderId}\nPanHouse detectará la entrega automáticamente.` });
+   await tx.insert(validationDeliveryOutbox).values({ ...(c.isCover ? { versionId: c.v.id } : { phaseId: id }), recipient: c.d.externalProviderEmail!, subject: `${c.p.tituloDefinitivo?.trim() || c.p.titulo || c.p.codigo}: aplicar comentarios ${c.q.pdfVersion}`, message: `Aplica los comentarios de ${contextLabel(c)}, ronda ${c.q.ronda}.\n${url}\nEntrega un archivo nuevo ${c.isCover ? 'Cubierta_' : ''}V${c.v.numero + 1}.pdf en:\nhttps://drive.google.com/drive/folders/${folder.driveFolderId}\nPanHouse detectará la entrega automáticamente.` });}
   }
   await validationEvent(tx, c, actor.id, approved ? 'VALIDACION_TODOS_APLICADOS' : 'VALIDACION_COMENTARIOS_ENVIADOS', { resultado: input.result, commentedFileId: c.q.commentsUpload?.fileId, cantidadComentarios: input.comments ?? null });
   await notice(tx, c.p.id, 'especialista', await obtenerEspecialistaActual(c.p.id, c.p.especialistaId, tx), approved ? `${contextLabel(c)} completada. Versión validada: ${c.q.pdfVersion}. ${c.isCover ? 'Se conservan las aprobaciones creativas e internas requeridas.' : c.q.numeroFase < 3 ? 'Enviar al Autor para aprobación.' : 'Revisión Final completada; verifica los requisitos de Paquete Final.'}` : `${contextLabel(c)}: comentarios enviados. Esperando nueva versión de Diseño.`, `/proyectos/${c.p.id}?proceso=${c.isCover ? 'validacion_cubierta' : 'calidad'}`);
@@ -264,10 +271,11 @@ export async function listValidations(actor: Actor, projectId?: string, authoriz
   const q = coverRound(r.w), identity = validationWorkIdentity(r.d.tipo, 0);
   return { id: q.id, projectId: actor.rol === 'validador' ? undefined : r.p.id, title: r.p.tituloDefinitivo?.trim() || r.p.titulo || r.p.codigo, author: r.author, ...identity, phase: validationWorkLabel(identity), round: q.ronda, version: `V${r.v.numero}`, dueAt: q.dueAt, pages: null, provider: r.d.externalProviderName, validator: r.validator, requested: !!q.validatorRequestedAt, assigned: !!r.a, status: q.aprobado ? 'Todos los comentarios aplicados' : q.revisadoEn || r.v.feedbackEn ? 'Esperando nueva versión de Diseño' : q.iniciadoEn ? `Validador revisando V${r.v.numero}` : r.a ? 'Esperando revisión del Validador' : q.validatorRequestedAt ? 'Esperando asignación de Jefatura' : 'Solicitar Validador' };
  });
- return [...quality, ...coverItems];
+ return [...quality, ...coverItems,...await (await import('./designJourney.js')).designPreflightRequests(actor,projectId)];
 }
 function activeAssignmentColumn() { return and(eq(projectAssignments.workItemId, fichaCalidadFases.workItemId), eq(projectAssignments.tipo, 'validador'), isNull(projectAssignments.finalizadoEn)); }
 export async function validationDetail(id: string, actor: Actor) {
+ const welcome=await (await import('./designJourney.js')).designValidatorWelcome(id,actor);if(welcome)return welcome;
  validationEnsure(actor.rol === 'validador', 'Rol no autorizado', 403);
  return db.transaction(async tx => {
   const c = await lockValidation(tx, id, actor); await current(c, tx);
@@ -276,7 +284,8 @@ export async function validationDetail(id: string, actor: Actor) {
   const [collection] = c.p.coleccionId ? await tx.select({ name: colecciones.nombre }).from(colecciones).where(eq(colecciones.id, c.p.coleccionId)) : [];
   const [previous] = await tx.select().from(disenoVersiones).where(and(eq(disenoVersiones.disenoId, c.d.id), eq(disenoVersiones.numero, c.v.numero - 1)));
   const materials = [{ label: 'Versión para revisar', url: c.v.enlace, role: 'current' }, { label: c.isCover ? 'Referencia original de cubierta' : 'Tripa originalmente entregada a Diseño', url: safeDrive(c.d.fuenteUrl), role: 'source' }, { label: 'Versión anterior comentada', url: safeDrive(previous?.feedbackArchivoUrl), role: 'previous_comments' }, { label: 'Versión de referencia', url: safeDrive(previous?.enlace), role: 'previous' }, { label: 'Números legales', url: safeDrive(c.q.numerosLegalesUrl), role: 'legal' }].filter(m => m.url).map(m => ({ ...m, url: `/api/validaciones/${id}/archivo?material=${m.role}` }));
-  return { id, title: c.p.tituloDefinitivo?.trim() || c.p.titulo || c.p.codigo, author: author?.nombre, collectionName: collection?.name ?? null, ...validationWorkIdentity(c.d.tipo, c.q.numeroFase), phase: contextLabel(c), phaseNumber: c.q.numeroFase, round: c.q.ronda, version: `V${c.v.numero}`, dueAt: c.q.dueAt, provider: c.d.externalProviderName, assignmentId: c.assignment!.id, started: !!c.q.iniciadoEn, canApprove: await commentsPrecede(tx, c, previous), upload: c.q.commentsUpload?.assignmentId === c.assignment!.id ? { name: c.q.commentsUpload.name, fileId: c.q.commentsUpload.fileId } : null, materials };
+  const portal=await tx.execute(sql`SELECT id FROM design_handoffs WHERE layout_design_id=${c.d.id} AND journey IS NOT NULL LIMIT 1`);
+  return { id, designJourney:!!portal.rows.length, title: c.p.tituloDefinitivo?.trim() || c.p.titulo || c.p.codigo, author: author?.nombre, collectionName: collection?.name ?? null, ...validationWorkIdentity(c.d.tipo, c.q.numeroFase), phase: contextLabel(c), phaseNumber: c.q.numeroFase, round: c.q.ronda, version: `V${c.v.numero}`, dueAt: c.q.dueAt, provider: c.d.externalProviderName, assignmentId: c.assignment!.id, started: !!c.q.iniciadoEn, canApprove: await commentsPrecede(tx, c, previous), upload: c.q.commentsUpload?.assignmentId === c.assignment!.id ? { name: c.q.commentsUpload.name, fileId: c.q.commentsUpload.fileId } : null, materials };
  });
 }
 function safeDrive(url: string | null | undefined) { if (!url) return null; try { parseEditorialDriveId(url); return url; } catch { return null; } }
@@ -299,7 +308,8 @@ export async function readValidationFile(id: string, actor: Actor, material: Val
   validationEnsure(integration.id === w.integrationId && integration.storageContextId === w.storageContextId && storage.readAuthorRevision && storage.pinAuthorRevision, 'La conexión de Drive cambió');
   if (material === 'current' || material === 'previous' || material === 'previous_comments' && revisionId) {
    validationEnsure(revisionId, 'La revisión exacta del archivo no está disponible', 404);
-   return { content: await storage.readAuthorRevision(fileId!, revisionId), mimeType: material === 'previous_comments' ? mimeTypes[previousPhase?.commentsUpload?.name.split('.').pop() ?? 'pdf'] ?? 'application/octet-stream' : 'application/pdf' };
+   const portal=await db.execute(sql`SELECT journey FROM design_handoffs WHERE layout_design_id=${c.d.id} AND journey IS NOT NULL`);const journey=portal.rows[0]?.journey as import('../../shared/designHandoff.js').DesignJourney|undefined;const file=journey?.manuscriptVersions?.find(v=>v.file.driveFileId===fileId)?.file;
+   return { content: await storage.readAuthorRevision(fileId!, revisionId), mimeType: material === 'previous_comments' ? mimeTypes[previousPhase?.commentsUpload?.name.split('.').pop() ?? 'pdf'] ?? 'application/octet-stream' : file?.mimeType??'application/pdf' };
   }
   // References are server-selected and must belong to this project's workspace.
   // Proxying them avoids granting the reviewer folder-wide Google permissions.

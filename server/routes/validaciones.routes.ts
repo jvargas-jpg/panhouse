@@ -4,12 +4,13 @@ import { z } from 'zod';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import { parseOrReply } from '../helpers/validate.js';
 import { ErrorDiseno } from '../helpers/diseno.js';
+import {AuthorPortalError} from '../helpers/authorPortal.js';
 import { assignValidator, decideValidation, listValidations, readValidationFile, requestCoverValidator, requestValidator, startValidation, uploadValidation, validationCandidates, validationConfigurationWarnings, validationDetail, validationTimeline } from '../helpers/validaciones.js';
 import { configureExternalDesign } from '../helpers/validationDrive.js';
 import type { CorporateDriveOperation } from '../modules/integrations/google-drive/corporate.js';
 const id = z.object({ id: z.string().uuid() });
 export async function validacionesRoutes(app: FastifyInstance, options: { drive?: CorporateDriveOperation } = {}) {
- app.setErrorHandler((error, _req, reply) => { if (error instanceof ErrorDiseno) return reply.code(error.status).send({ error: error.message }); if (error && typeof error === 'object' && 'statusCode' in error && error.statusCode === 413) return reply.code(413).send({ error: 'El archivo supera el tamaño permitido' }); app.log.error(error); return reply.code(500).send({ error: 'No se pudo completar la validación' }); });
+ app.setErrorHandler((error, _req, reply) => { if (error instanceof ErrorDiseno || error instanceof AuthorPortalError) return reply.code(error.status).send({ error: error.message }); if (error && typeof error === 'object' && 'statusCode' in error && error.statusCode === 413) return reply.code(413).send({ error: 'El archivo supera el tamaño permitido' }); app.log.error(error); return reply.code(500).send({ error: 'No se pudo completar la validación' }); });
  const validator = { preHandler: [requireAuth, requireRole('validador')] };
  const chief = { preHandler: [requireAuth, requireRole('jefe_area')] };
  const specialist = { preHandler: [requireAuth, requireRole('especialista')] };

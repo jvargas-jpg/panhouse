@@ -17,6 +17,7 @@ import { currentBookCover } from '../helpers/bookCovers.js';
 import { servePrivateMedia } from '../helpers/privateMedia.js';
 import { decideEditorialReview, editorialDecisionSchema } from '../helpers/editorialReview.js';
 import {isPrivateEditorialFile,readEditorialPrivateFile} from '../helpers/editorialPrivateFiles.js';
+import {decideDesignAuthor} from '../helpers/designJourney.js';
 import {DriveIntegrationError} from '../modules/integrations/google-drive/errors.js';
 const id=z.string().uuid(),text=z.string().trim().min(1).max(5000);
 const decision=z.object({decision:z.enum(['approved','changes_requested']),feedback:z.string().trim().max(20000).optional()}).strict();
@@ -89,6 +90,7 @@ export async function authorPortalRoutes(app:FastifyInstance){
     return decideApproval(approvalId,decision.parse(req.body),req.user!);
   });
   app.post('/approvals/:id/editorial-decision',{preHandler:author,bodyLimit:28_100_000},async req=>decideEditorialReview(id.parse((req.params as {id:string}).id),editorialDecisionSchema.parse(req.body),req.user!));
+  app.post('/approvals/:id/design-decision',{preHandler:author,bodyLimit:28_100_000},async req=>decideDesignAuthor(id.parse((req.params as {id:string}).id),decision.extend({file:z.object({name:z.string().min(1).max(180),contentBase64:z.string().min(4).max(28_000_000)}).strict().optional()}).strict().parse(req.body),req.user!));
   app.get('/documents',{preHandler:author},async req=>({documents:await portalDocuments(req.user!)}));
   app.get('/documents/:id/content',{preHandler:author},async(req,reply)=>{
     const d=await authorDocument(id.parse((req.params as {id:string}).id),req.user!);

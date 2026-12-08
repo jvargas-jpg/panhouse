@@ -1,6 +1,7 @@
 import { projectGuideRoutes } from './routes/projectGuide.routes.js';
 import { messengerRoutes } from './routes/messenger.routes.js';
 import { bookCoversRoutes } from './routes/bookCovers.routes.js';
+import {designHandoffRoutes} from './routes/designHandoff.routes.js';
 import { projectEventsRoutes } from './routes/projectEvents.routes.js';
 import { publicRoleData } from './db/roleCompatibility.js';
 import { validacionesRoutes } from './routes/validaciones.routes.js';
@@ -56,7 +57,7 @@ import {guardLegacyAuthorDecision} from './helpers/authorLegacyGuard.js';
 import type { CorporateDriveOperation } from './modules/integrations/google-drive/corporate.js';
 import {correctionExternalRoutes} from './routes/correctionExternal.routes.js';
 
-export function buildApp(options: { validationDrive?: CorporateDriveOperation; preparationDrive?:CorporateDriveOperation; correctionDrive?:CorporateDriveOperation; creativeDrive?:CorporateDriveOperation } = {}) {
+export function buildApp(options: { designSlackSend?:typeof import('./helpers/designSlack.js').sendDesignSlackMessage; validationDrive?: CorporateDriveOperation; preparationDrive?:CorporateDriveOperation; correctionDrive?:CorporateDriveOperation; creativeDrive?:CorporateDriveOperation } = {}) {
   const app = Fastify({
     logger: process.env.NODE_ENV === 'test' ? false : {
       serializers: { req: request => ({ method:request.method, url:safeRequestUrl(request.url), hostname:request.hostname,
@@ -67,6 +68,7 @@ export function buildApp(options: { validationDrive?: CorporateDriveOperation; p
 
   app.register(cookie);
   app.register(correctionExternalRoutes,{prefix:'/api',drive:options.correctionDrive});
+  app.register(designHandoffRoutes,{prefix:'/api',drive:options.creativeDrive,slackSend:options.designSlackSend});
   app.register(authorPortalRoutes,{prefix:'/api/autor'});
   app.register(creativeWorkflowRoutes,{prefix:'/api/creative-workflow',drive:options.creativeDrive});
   app.register(creativeWorkflowRoutes,{prefix:'/api/autor/creative-workflow',drive:options.creativeDrive,authorOnly:true});
@@ -75,7 +77,7 @@ export function buildApp(options: { validationDrive?: CorporateDriveOperation; p
   app.addHook('preHandler',enforceSessionContext);
   app.addHook('preHandler',guardLegacyAuthorDecision);
   app.register(messengerRoutes,{prefix:'/api/chat'});
-  app.register(bookCoversRoutes,{prefix:'/api/proyectos'});
+  app.register(bookCoversRoutes,{prefix:'/api/proyectos',drive:options.creativeDrive});
   app.addHook('preSerialization', (request, _reply, payload, done) => { done(null,publicRoleData(financialResponseForRole(request, payload))); });
   app.register(adminRoutes,{prefix:'/api/admin'});
   app.register(googleDriveRoutes, { prefix: '/api' });

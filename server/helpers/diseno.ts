@@ -139,8 +139,10 @@ async function crearRevisionesCubierta(tx: Tx, d: typeof disenos.$inferSelect, p
 // External sample/cover deliveries preserve the same creative/internal gates.
 // Only the Drive detector calls this command; no public arbitrary-status API.
 export async function recibirDisenoExterno(id: string, file: { id: string; revisionId: string; numero: number; providerEmail: string }) {
- return db.transaction(async tx => {
-  const [d] = await tx.select().from(disenos).where(eq(disenos.id, id)); exigir(d && d.tipo !== 'diagramacion', 'Trabajo externo no encontrado', 404);
+ return db.transaction(tx=>recibirDisenoExternoEnTransaccion(tx,id,file));
+}
+export async function recibirDisenoExternoEnTransaccion(tx:Tx,id:string,file:{id:string;revisionId:string;numero:number;providerEmail:string|null},allowLayout=false){
+  const [d] = await tx.select().from(disenos).where(eq(disenos.id, id)); exigir(d && (allowLayout||d.tipo !== 'diagramacion'), 'Trabajo externo no encontrado', 404);
   const p = await proyectoBloqueado(tx, d.proyectoId);
   exigir(!['pausado','stand_by','retirado','culminado'].includes(p.estado), 'Proyecto no operativo');
   exigir(d.externalProviderEmail === file.providerEmail, 'El proveedor cambió');
@@ -154,7 +156,6 @@ export async function recibirDisenoExterno(id: string, file: { id: string; revis
   await evento(tx, d, null, 'DISENO_VERSION_ENTREGADA', { versionId: v!.id, numero: v!.numero, tipo: d.tipo, driveFileId: file.id, provider: d.externalProviderName });
   await aviso(tx, p.id, 'especialista', await obtenerEspecialistaActual(p.id, p.especialistaId, tx), `Diseño externo entregó ${d.tipo.replaceAll('_',' ')} V${file.numero}.`);
   return true;
- });
 }
 // Los IDs de versión deben pertenecer al trabajo y ser la versión activa.
 async function versionParaAccion(tx: Tx, d: typeof disenos.$inferSelect, versionId: string) {

@@ -7,6 +7,7 @@ import type {CreativeParticipant,CreativeWorkflowView} from '../../../shared/cre
 import './creativeWorkflow.css';
 import {GuideStepLayout,guideStageCopy} from './GuideStepLayout';
 import type {GuideStageContext} from './guideStageContext';
+import {ProjectBookCover} from './ProjectBookCover';
 const roleName:Record<string,string>={autor:'Autor',especialista:'Especialista',lider_creativo:'Líder Creativo',rrpp:'RRPP'};
 const date=(value:string)=>new Intl.DateTimeFormat('es-VE',{timeZone:'America/Caracas',dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
 export function useCreativeWorkflows(projectId?:string,enabled=true){
@@ -20,6 +21,9 @@ export function creativeWorkflowStep(view:CreativeWorkflowView){
  if(view.role==='rrpp')return view.proposals.some(p=>p.authorApproved)?5:4;
  const d=view.data;return !d.completedAt?1:view.role==='especialista'&&!d.recordingUrl&&!d.recordingOmitted?2:d.briefs.at(-1)?.status!=='approved'?3:!view.proposals.some(p=>p.authorApproved)?4:5;
 }
+export function CreativeApprovedCover({view}:{view:CreativeWorkflowView}){
+ return <section className="cwg-card cwg-approved"><span className="cwg-approved-mark" aria-hidden="true">✓</span><h3>El libro ya tiene una portada elegida.</h3><p>El Autor aprobó esta propuesta después de la revisión de RRPP.</p>{view.proposals.filter(p=>p.authorApproved).map(p=><div key={p.id}><h4>{p.description}</h4><LinkFile view={view} id={p.fileId}>Descargar portada aprobada</LinkFile>{view.files.find(f=>f.id===p.fileId)?.driveUrl&&<p><a href={view.files.find(f=>f.id===p.fileId)!.driveUrl!} target="_blank" rel="noreferrer">Abrir portada en Diseño ↗</a></p>}</div>)}{view.proposals.some(p=>p.authorApproved)&&['lider_creativo','especialista'].includes(view.role)&&<ProjectBookCover key={view.projectId} id={view.projectId} inline/>}</section>;
+}
 export function CreativeWorkflowGuide({view,onBack,backLabel='Volver a proyectos',materials}:{view:CreativeWorkflowView;onBack?:()=>void;backLabel?:string;materials?:ReactNode}){
  const cache=useQueryClient(),[mode,setMode]=useState(''),[commandId,setCommandId]=useState(()=>crypto.randomUUID()),[formError,setFormError]=useState('');
  const [selectedStep,setSelectedStep]=useState(0);
@@ -32,7 +36,7 @@ export function CreativeWorkflowGuide({view,onBack,backLabel='Volver a proyectos
   if(interacted.current)node.focus({preventScroll:true});
  },[selectedStep]);
  const base=view.role==='autor'?'/autor/creative-workflow':'/creative-workflow',d=view.data,brief=d.briefs.at(-1),change=d.changes.find(x=>x.status==='pending'),author=view.role==='autor',specialist=view.role==='especialista',leader=view.role==='lider_creativo',rrpp=view.role==='rrpp';
- const mutation=useMutation({mutationFn:(body:Record<string,unknown>)=>apiFetch(base+'/'+view.id+'/commands',{method:'POST',body:JSON.stringify({...body,commandId})}),onSuccess:async()=>{setMode('');setCommandId(crypto.randomUUID());await Promise.all([['creative-workflow'],['creative-leader'],['proyecto'],['especialista-inicio'],['author-portal'],['notificaciones'],['direcciones-creativas'],['direccion-creativa'],['rrpp']].map(queryKey=>cache.invalidateQueries({queryKey})));}});
+ const mutation=useMutation({mutationFn:(body:Record<string,unknown>)=>apiFetch(base+'/'+view.id+'/commands',{method:'POST',body:JSON.stringify({...body,commandId})}),onSuccess:async()=>{setMode('');setCommandId(crypto.randomUUID());await Promise.all([['creative-workflow'],['creative-leader'],['proyecto'],['project-book-cover',view.projectId],['especialista-inicio'],['author-portal'],['notificaciones'],['direcciones-creativas'],['direccion-creativa'],['rrpp']].map(queryKey=>cache.invalidateQueries({queryKey})));}});
  const send=(body:Record<string,unknown>)=>{setFormError('');mutation.mutate(body);};
  const submit=(handler:(f:FormData)=>Promise<Record<string,unknown>>|Record<string,unknown>)=>async(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();setFormError('');try{const body=await handler(new FormData(e.currentTarget));mutation.mutate(body);}catch(error){setFormError((error as Error).message);}};
  const current=creativeWorkflowStep(view),labels=['Bienvenida','Reunión creativa','Grabación','Brief creativo','Propuestas de portada','Portada aprobada'];
@@ -72,7 +76,7 @@ export function CreativeWorkflowGuide({view,onBack,backLabel='Volver a proyectos
  {p.authorApproved&&view.files.find(f=>f.id===p.fileId)?.driveUrl&&<a href={view.files.find(f=>f.id===p.fileId)!.driveUrl!} target="_blank" rel="noreferrer">Portada final en Diseño / Portada aprobada ↗</a>}
  </article>)}</div>
  </section>}
- {selectedStep===5&&<section className="cwg-card cwg-approved"><span className="cwg-approved-mark" aria-hidden="true">✓</span><h3>El libro ya tiene una portada elegida.</h3><p>El Autor aprobó esta propuesta después de la revisión de RRPP.</p>{view.proposals.filter(p=>p.authorApproved).map(p=><div key={p.id}><h4>{p.description}</h4><LinkFile view={view} id={p.fileId}>Descargar portada aprobada</LinkFile>{view.files.find(f=>f.id===p.fileId)?.driveUrl&&<p><a href={view.files.find(f=>f.id===p.fileId)!.driveUrl!} target="_blank" rel="noreferrer">Abrir portada en Diseño ↗</a></p>}</div>)}</section>}
+ {selectedStep===5&&<CreativeApprovedCover view={view}/>}
  </fieldset>{mutation.isPending&&<p role="status">Guardando entrega…</p>}{(mutation.error||formError)&&<p role="alert" className="cwg-error">{formError||mutation.error?.message}</p>}{mutation.isSuccess&&<p role="status" className="cwg-success">Acción guardada. El equipo recibió la actualización.</p>}
  <footer className="cwg-step-footer">{nextStep<=current?<button className="cwg-primary" disabled={mutation.isPending} onClick={()=>go(nextStep)}>Continuar a {labels[nextStep]?.toLowerCase()} →</button>:selectedStep===5&&onBack?<button className="cwg-primary" onClick={onBack}>{backLabel} →</button>:<p>{view.closed?'Consulta los pasos del recorrido para ver sus documentos.':'Este es el paso actual. El recorrido se actualizará cuando llegue la siguiente entrega.'}</p>}<button className="cwg-secondary" disabled={mutation.isPending} onClick={()=>go(0)}>Volver a la bienvenida</button></footer>
  </>}

@@ -11,6 +11,7 @@ import {parseEditorialDriveId} from './editorDrive.js';
 import {assertDevelopmentFileOmission} from './developmentFiles.js';
 import {DriveIntegrationError} from '../modules/integrations/google-drive/errors.js';
 import {withCorporateDrive,type CorporateDriveOperation} from '../modules/integrations/google-drive/corporate.js';
+import {approvedCoverFolder} from './approvedCoverDrive.js';
 import type {AuthenticatedUser} from './session.js';
 import type {Tx} from './tx.js';
 import type {CreativeParticipant,CreativeWorkflowData,CreativeWorkflowView} from '../../shared/creativeWorkflow.js';
@@ -152,7 +153,7 @@ export async function runCreativeWorkflow(id:string,input:CreativeWorkflowComman
   const created:string[]=[];
   try{return await execute(async(source,approvedCover=false)=>{
    let folder=design.driveFolderId;
-   if(approvedCover){const existing=(await storage.listFolders({parentFolderId:folder})).find(f=>f.name==='Portada aprobada'&&!f.trashed&&f.parents.includes(folder));folder=existing?.providerFileId??(await storage.createFolder({name:'Portada aprobada',parentFolderId:folder,appProperties:{panhouseProjectId:initial.p.id,panhouseFolderKey:'DESIGN_APPROVED_COVER'}})).providerFileId;}
+   if(approvedCover)folder=await approvedCoverFolder(storage,initial.p.id,folder);
    let saved;if('url' in source){ensure(storage.copyFile,'La conexión no admite importar grabaciones.');const fileId=parseEditorialDriveId(source.url),resourceKey=new URL(source.url).searchParams.get('resourcekey')??undefined;ensure(!resourceKey||/^[\w-]+$/.test(resourceKey),'La clave del enlace de Drive no es válida.',400);const copyInput={fileId,name:'Reunión creativa - '+initial.p.codigo,parentFolderId:folder,resourceKey};
     try{const metadata=await storage.getMetadata(fileId);ensure(!metadata.trashed&&metadata.mimeType.startsWith('video/'),'El enlace debe corresponder a una grabación de video.',400);saved=await storage.copyFile(copyInput);}catch(error){if(!(error instanceof DriveIntegrationError)||!['DRIVE_ACCESS_DENIED','NOT_FOUND'].includes(error.code)||!storage.importPublicVideo)throw error;saved=await storage.importPublicVideo(copyInput);}
    }

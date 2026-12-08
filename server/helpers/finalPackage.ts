@@ -4,21 +4,21 @@ import { db } from '../db/client.js';
 import { decisiones, editorialDeliveries, capitulos, contratosCorreccion, correcciones, direccionesCreativas, disenos, disenoVersiones, fichaCalidadFases, fichaDisenoPropuestas, fichaDocumentalDatos, fichasTrazabilidad, fases, pasos, preparacionesProyecto, projectAssignments, projectDriveFolders, projectDriveWorkspaces, proyectos, reunionesExtraccion, servicios, servicioFases, solicitudesArea, users, workItems } from '../db/schema/index.js';
 import type { Tx } from './tx.js';
 import { approvalRequests, auditLogs, pausas, planningTimeSegments,planningPolicies } from '../db/schema/index.js';
-import {externalCorrectionContracts,editorialAssets,autores} from '../db/schema/index.js';
+import {externalCorrectionContracts,editorialAssets,autores,bookCovers,creativeWorkflows,creativeWorkflowFiles,designHandoffs,designContacts} from '../db/schema/index.js';
 import type { FinalPackageGate, GuideRequirement } from '../../shared/projectGuide.js';
 import { getProjectFinancialStatus } from './estadoFinanciero.js';
 
 export const requirement = (id: string, label: string, value: unknown, source: string): GuideRequirement => ({ id, label, satisfied: !!value, source });
 // Correlated aggregates keep one database round trip, even for portfolio reads.
 // Decode with the schema's column codecs so timestamps stay Dates (as in select()).
-function factRows<T extends PgTable>(table: T, condition: SQL, order?: SQL) {
-  const columns = getTableColumns(table);
+function factRows<T extends PgTable,K extends keyof T['$inferSelect']=never>(table: T, condition: SQL, order?: SQL,exclude:K[]=[] as K[]) {
+  const columns = Object.fromEntries(Object.entries(getTableColumns(table)).filter(([key])=>!exclude.includes(key as K)));
   const fields = Object.entries(columns).flatMap(([key, column]) => [sql`${key}::text`, sql`${column}`]);
   const objects:SQL[]=[];
   // PostgreSQL limits function calls to 100 arguments; large canonical fichas exceed 50 fields.
   for(let i=0;i<fields.length;i+=80)objects.push(sql`jsonb_build_object(${sql.join(fields.slice(i,i+80),sql`, `)})`);
-  return sql<T['$inferSelect'][]>`(select coalesce(jsonb_agg((${sql.join(objects,sql` || `)}) ${order ? sql`order by ${order}` : sql``}), '[]'::jsonb) from ${table} where ${condition})`
-    .mapWith((value: Record<string, unknown>[]) => value.map(row => Object.fromEntries(Object.entries(columns).map(([key, column]) => [key, row[key] == null ? null : column.mapFromDriverValue(row[key])])) as T['$inferSelect']));
+  return sql<Omit<T['$inferSelect'],K>[]>`(select coalesce(jsonb_agg((${sql.join(objects,sql` || `)}) ${order ? sql`order by ${order}` : sql``}), '[]'::jsonb) from ${table} where ${condition})`
+    .mapWith((value: Record<string, unknown>[]) => value.map(row => Object.fromEntries(Object.entries(columns).map(([key, column]) => [key, row[key] == null ? null : column.mapFromDriverValue(row[key])])) as Omit<T['$inferSelect'],K>));
 }
 // One fact loader feeds the guide and the existing package write guard.
 export async function projectWorkflowFactsMany(ids: string[], client: typeof db | Tx = db) {
@@ -31,6 +31,7 @@ export async function projectWorkflowFactsMany(ids: string[], client: typeof db 
     correction: factRows(correcciones, sql`${correcciones.proyectoId}=${proyectos.id}`, sql`${correcciones.createdAt} desc, ${correcciones.id} desc`),
     creative: factRows(direccionesCreativas, sql`${direccionesCreativas.proyectoId}=${proyectos.id}`, sql`${direccionesCreativas.createdAt} desc, ${direccionesCreativas.id} desc`),
     designs: factRows(disenos, sql`${disenos.proyectoId}=${proyectos.id}`, sql`${disenos.solicitadoEn} desc, ${disenos.id} desc`),
+    designContacts:factRows(designContacts,sql`${designContacts.id} in(select ${designHandoffs.designerId} from ${designHandoffs} where ${designHandoffs.projectId}=${proyectos.id})`),
     versions: factRows(disenoVersiones, sql`${disenoVersiones.disenoId} in (select id from ${disenos} where ${disenos.proyectoId}=${proyectos.id})`, sql`${disenoVersiones.numero} desc`),
     quality: factRows(fichaCalidadFases, sql`${fichaCalidadFases.fichaId} in (select id from ${fichasTrazabilidad} where ${fichasTrazabilidad.proyectoId}=${proyectos.id})`),
     chapters: factRows(capitulos, sql`${capitulos.proyectoId}=${proyectos.id}`, sql`${capitulos.numero}`),
@@ -44,6 +45,10 @@ export async function projectWorkflowFactsMany(ids: string[], client: typeof db 
     assignments: factRows(projectAssignments, sql`${projectAssignments.proyectoId}=${proyectos.id}`, sql`${projectAssignments.asignadoEn} desc, ${projectAssignments.id} desc`),
     participants: sql<{id:string;nombre:string}[]>`(select coalesce(jsonb_agg(jsonb_build_object('id',${users.id},'nombre',${users.nombre})),'[]'::jsonb) from ${users} where ${users.id} in (select usuario_id from ${projectAssignments} where ${projectAssignments.proyectoId}=${proyectos.id}))`,
     externalCorrections:factRows(externalCorrectionContracts,sql`${externalCorrectionContracts.projectId}=${proyectos.id}`,sql`${externalCorrectionContracts.createdAt} desc`),
+    guidedCreative:factRows(creativeWorkflows,sql`${creativeWorkflows.requestId} in (select id from ${direccionesCreativas} where ${direccionesCreativas.proyectoId}=${proyectos.id})`),
+    creativeFiles:factRows(creativeWorkflowFiles,sql`${creativeWorkflowFiles.requestId} in (select id from ${direccionesCreativas} where ${direccionesCreativas.proyectoId}=${proyectos.id})`,undefined,['content']),
+    covers:factRows(bookCovers,sql`${bookCovers.projectId}=${proyectos.id}`,sql`${bookCovers.createdAt} desc,${bookCovers.id} desc`),
+    designHandoffs:factRows(designHandoffs,sql`${designHandoffs.projectId}=${proyectos.id}`),
     contracts: factRows(contratosCorreccion, sql`${contratosCorreccion.correccionId} in (select id from ${correcciones} where ${correcciones.proyectoId}=${proyectos.id})`, sql`${contratosCorreccion.ronda} desc`),
     decisions: factRows(decisiones, sql`${decisiones.proyectoId}=${proyectos.id}`, sql`${decisiones.requestedAt}`),
     deliveries: factRows(editorialDeliveries, sql`${editorialDeliveries.projectId}=${proyectos.id}`, sql`${editorialDeliveries.submittedAt} desc`),
@@ -90,7 +95,8 @@ export function editorialPackageRequirements(f: WorkflowFacts): { requirements: 
   if (applies('diseno', 'DESIGN')) {
     requirements.push(requirement('design', 'Diagramación entregada', diagram && !diagram.feedbackEn, 'diseno_versiones'));
     const cover = currentDesignVersion(f, 'cubierta_extendida');
-    requirements.push(requirement('cover', 'Cubierta vigente aprobada por Creativa, Validador y Autor', cover?.aprobadaInternaEn && cover.aprobadaAutorEn && !cover.feedbackEn && f.creative.some(c => c.id === cover.revisionCreativaId && c.resultadoFinal === 'aprobado'), 'diseno_versiones / direcciones_creativas'));
+    const guided=f.designHandoffs.find(h=>h.journey&&h.coverDesignId===cover?.disenoId),review=guided?.journey?.reviews.cover?.at(-1);
+    requirements.push(guided?requirement('cover','Cubierta extendida vigente aprobada por el Autor y archivada en Diseño',cover?.aprobadaAutorEn&&!cover.feedbackEn&&review?.versionId===cover.id&&review.status==='approved'&&guided.journey?.approvedFiles?.cover,'approval_requests / design_handoffs'):requirement('cover', 'Cubierta vigente aprobada por Creativa, Validador y Autor', cover?.aprobadaInternaEn && cover.aprobadaAutorEn && !cover.feedbackEn && f.creative.some(c => c.id === cover.revisionCreativaId && c.resultadoFinal === 'aprobado'), 'diseno_versiones / direcciones_creativas'));
   }
   if (applies('calidad', 'QUALITY_COMMENTS')) {
     requirements.push(requirement('author', 'Autor aprobó la versión vigente', latest.length && latest.every(v => !!v.aprobadaAutorEn && !v.feedbackEn), 'diseno_versiones.aprobadaAutorEn')); 

@@ -105,7 +105,7 @@ export async function portalDocuments(actor:AuthenticatedUser,projectId?:string)
 export async function portalApprovals(actor:AuthenticatedUser,projectId?:string){
   if(projectId)await portalProject(projectId,actor);
   else ensure(actor.rol==='autor'&&actor.autorId,'Acceso no autorizado',403);
-  const rows=await db.select({id:approvalRequests.id,projectId:approvalRequests.projectId,projectTitle:sql<string>`coalesce(${proyectos.tituloDefinitivo},${proyectos.titulo},'Tu proyecto editorial')`,type:approvalRequests.type,title:approvalRequests.title,instructions:approvalRequests.instructions,requestedAt:approvalRequests.requestedAt,dueAt:approvalRequests.dueAt,status:approvalRequests.status,feedback:approvalRequests.feedback,decidedAt:approvalRequests.decidedAt,previousId:approvalRequests.previousId,sentBy:users.nombre,editorialReview:approvalRequests.editorialReview,editorialResponse:approvalRequests.editorialResponse,external:sql<boolean>`${approvalRequests.externalEvidence} IS NOT NULL`})
+  const rows=await db.select({id:approvalRequests.id,projectId:approvalRequests.projectId,projectTitle:sql<string>`coalesce(${proyectos.tituloDefinitivo},${proyectos.titulo},'Tu proyecto editorial')`,type:approvalRequests.type,title:approvalRequests.title,instructions:approvalRequests.instructions,requestedAt:approvalRequests.requestedAt,dueAt:approvalRequests.dueAt,status:approvalRequests.status,feedback:approvalRequests.feedback,decidedAt:approvalRequests.decidedAt,previousId:approvalRequests.previousId,sentBy:users.nombre,designReview:approvalRequests.designReview,designResponse:approvalRequests.designResponse,editorialReview:approvalRequests.editorialReview,editorialResponse:approvalRequests.editorialResponse,external:sql<boolean>`${approvalRequests.externalEvidence} IS NOT NULL`})
     .from(approvalRequests).innerJoin(proyectos,eq(proyectos.id,approvalRequests.projectId)).innerJoin(users,eq(users.id,approvalRequests.requestedBy))
     .where(and(projectId?eq(approvalRequests.projectId,projectId):undefined,actor.rol==='autor'?and(eq(approvalRequests.authorId,actor.autorId!),authorScope(actor.autorId!)):undefined)).orderBy(desc(approvalRequests.requestedAt));
   return Promise.all(rows.map(async r=>({...r,overdueDays:r.status==='pending'&&r.dueAt?Math.max(0,Math.ceil((Date.now()-r.dueAt.getTime())/86400000)):0,
@@ -205,6 +205,7 @@ export async function createApproval(projectId:string,input:CreateApproval,actor
 }
 
 async function applyDomainDecision(tx:Tx,r:typeof approvalRequests.$inferSelect,p:typeof proyectos.$inferSelect,approved:boolean,feedback:string|null,now:Date){
+  if(r.designReview){await (await import('./designJourney.js')).applyInitialDesignDecision(tx,r,approved,feedback,now);return;}
   const today=diaCaracas(now);
   if(r.type==='brief_creativo')await tx.update(direccionesCreativas).set(approved?{fechaBriefAprobadoAutor:today,briefFeedback:null}:{briefFeedback:feedback,briefFeedbackAt:now}).where(eq(direccionesCreativas.id,r.originId));
   else if(r.type==='concepto_portada')await tx.update(fichaDisenoPropuestas).set(approved?{fechaAprobadaAutor:today,estado:'Aprobada por autor'}:{feedbackAutor:feedback,estado:'Feedback del autor'}).where(eq(fichaDisenoPropuestas.id,r.originId));
@@ -278,6 +279,7 @@ export async function decideApproval(id:string,input:{decision:'approved'|'chang
 export async function cancelApprovalInTransaction(tx:Tx,r:typeof approvalRequests.$inferSelect,reason:string,actor:AuthenticatedUser){
   ensure(['especialista','jefe_area'].includes(actor.rol),'Acceso no autorizado',403);ensure(r.status==='pending','La solicitud ya está resuelta');ensure(reason.trim().length>=5,'Explica por qué retiras la solicitud',400);
   await tx.update(approvalRequests).set({status:'cancelled',feedback:reason,decidedAt:new Date(),recordedBy:actor.id}).where(eq(approvalRequests.id,r.id));
+  if(r.designReview)await (await import('./designJourney.js')).cancelInitialDesignReview(tx,r,reason);
   await tx.update(workItems).set({estado:'cancelado',gateBloqueante:null}).where(eq(workItems.id,r.waitWorkItemId));
   const [other]=await tx.select({id:approvalRequests.id}).from(approvalRequests).where(and(eq(approvalRequests.originWorkItemId,r.originWorkItemId),eq(approvalRequests.status,'pending')));
   if(!other)await tx.update(workItems).set({estado:'en_progreso',gateBloqueante:null}).where(and(eq(workItems.id,r.originWorkItemId),eq(workItems.gateBloqueante,'ESPERANDO_AUTOR')));
@@ -288,6 +290,7 @@ export async function cancelApproval(id:string,reason:string,actor:Authenticated
   return db.transaction(async tx=>{const [initial]=await tx.select().from(approvalRequests).where(eq(approvalRequests.id,id));ensure(initial,'Solicitud no encontrada',404);await portalProject(initial.projectId,actor,tx,true);const [r]=await tx.select().from(approvalRequests).where(eq(approvalRequests.id,id));await cancelApprovalInTransaction(tx,r!,reason,actor);return {ok:true};});
 }
 async function resolveOriginForDecision(tx:Tx,r:typeof approvalRequests.$inferSelect,p:typeof proyectos.$inferSelect){
+  if(r.designReview){await (await import('./designJourney.js')).checkInitialDesignReview(tx,r);return;}
   // Revalidate current versions / gates at commit time; cannot approve an
   // obsolete design or a creative deliverable withdrawn since publication.
   if(['brief_creativo','concepto_portada','muestra_diagramacion','cubierta_extendida','version_validada','aprobacion_final'].includes(r.type))await resolveOrigin(tx,p,r.type as ApprovalType,r.originId);

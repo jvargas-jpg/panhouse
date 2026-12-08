@@ -31,6 +31,8 @@ export const approvalRequests = pgTable('approval_requests', {
   externalEvidence: jsonb('external_evidence').$type<{channel:string;receivedAt:string;evidence:string;reason:string}>(),
   editorialReview: jsonb('editorial_review').$type<EditorialReviewMetadata>(),
   editorialResponse: jsonb('editorial_response').$type<EditorialReviewResponse>(),
+  designReview: jsonb('design_review').$type<import('../../../shared/designHandoff.js').DesignApprovalMetadata>(),
+  designResponse: jsonb('design_response').$type<{feedbackFileName?:string}>(),
 }, t => ({
   inbox: index('approval_requests_author_idx').on(t.authorId,t.status,t.requestedAt),
   active: uniqueIndex('approval_requests_active_unique').on(t.projectId,t.authorId,t.type,t.originId).where(sql`${t.status}='pending'`),

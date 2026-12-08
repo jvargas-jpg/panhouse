@@ -2,6 +2,14 @@
 
 # Fase 5D Diseño y diagramación
 
+## Flujo de enlace del diseñador · 8 de diciembre de 2026
+
+Los proyectos sin trabajos históricos de Diseño usan la preparación guiada del Especialista. Requiere brief firmado, portada aprobada por RRPP y Autor, PDF e imagen archivados en Diseño / Portada aprobada y Corrección completada con archivos revisado y corregido. El Especialista sube la muestra a Diseño / Tripa para muestra y la tripa completa y sinopsis a Diseño / Tripa para diagramar. Se admiten PDF, DOC y DOCX de hasta 20 MB.
+
+Al generar el enlace, se fijan las revisiones de los cinco archivos: muestra, tripa, sinopsis, portada PDF e imagen. El diseñador entra sin cuenta mediante un token en el fragmento de la URL, descarga esas revisiones y carga cubierta extendida y tripa diagramada. Se renombran automáticamente como `V0 Cubierta.ext` y `V0 Tripa.ext` en Diseño. Puede reemplazarlos hasta completar y enviar ambos. La entrega registra versiones canónicas V0 y conserva las revisiones creativa, interna y de validación de cubierta; la tripa queda disponible para envío a Calidad por el Especialista.
+
+Los permisos y las aprobaciones se comprueban en cada operación. Un proyecto en pausa o un cambio de portada aprobada bloquea el enlace. Las versiones históricas y el flujo previo de detección en Drive permanecen separados. Implementación: `designHandoffs`, `designHandoff.ts`, `designHandoff.routes.ts`, `DesignHandoffPanel` y `ExternalDesignPage`.
+
 Fecha: 8 de octubre de 2026. Continuación del checkpoint `ea389f7`.
 
 Se revisaron los cambios de Corrección y Diseño encontrados sin commit antes de modificarlos. El ajuste de 5B agrega `correcciones.entregadoEn` sin eliminar `fechaEntrega`: las nuevas entregas comparan instantes reales contra `dueAt`, incluidos SLA de 12 horas y offsets horarios. Los históricos sin hora conservan su comparación por fecha; no se inventa una hora mediante backfill.
@@ -42,4 +50,21 @@ Mis trabajos de Diseño muestra entregables, autor/proyecto, servicio/modalidad,
 - `PENDIENTE_QA_VISUAL`: 375px y 1440px. Solo revisión estática de wrapping, `min-w-0` y columnas que se apilan; no se declara QA visual completado.
 - No se modifican SLA históricos de Crudo ni se retira `PENDIENTE_CONFIRMACION_NEGOCIO_CRUDO_TRIPA_SLA`.
 
-Para 5E el usuario confirmó el 8 de octubre de 2026: mantener la bandeja compartida del rol Soporte Editorial; no introducir asignación individual del validador.
+La definición histórica del 8 de octubre de 2026 fue reemplazada por el recorrido confirmado el 8 de diciembre de 2026: Jefatura asigna un Validador individual en paralelo a la preparación de V0 Tripa.
+
+## Guía externa por etapas (diciembre de 2026)
+
+Los nuevos enlaces de `design_handoffs` guardan `journey.version=2`. Los enlaces anteriores conservan su recorrido y sus entregas. La guía utiliza el mismo enlace firmado durante todas las etapas y permanece consultable después de la validación, mientras el proyecto siga activo. Las pausas y los cambios del material creativo aprobado invalidan las operaciones.
+
+1. El Especialista elige primero al diseñador por nombre y después prepara muestra, tripa y sinopsis. Al pulsar Enviar al diseñador por Slack se prepara la invitación y se intenta su entrega inmediata. La pantalla pasa al seguimiento de Autor y Diseñador; no muestra el enlace. Solo la muestra y la portada aprobada se exponen inicialmente al diseñador. Los documentos de tripa se protegen también en las rutas de descarga.
+2. El diseñador lee la bienvenida y continúa. Entrega cubierta extendida y muestra, cada una con su secuencia independiente V0/V1/V2. Los archivos se guardan en el almacenamiento privado de PanHouse y se vinculan a versiones canónicas y solicitudes del Portal del Autor. El Autor puede aprobar, escribir feedback o adjuntar un PDF/Word privado. Las decisiones y sus archivos históricos se conservan.
+3. Ambas aprobaciones habilitan inmediatamente Continuar para el Especialista, sin esperar otra confirmación del diseñador. Continúa a Solicitar Validador y espera la asignación individual de Jefatura. En paralelo se encola un aviso de Slack con el enlace de diagramación (`?fase=tripa`, conservando la credencial en el fragmento). La nueva bienvenida explica la aprobación del Autor y la preparación de V0. Al continuar en esa bienvenida, el diseñador obtiene tripa y sinopsis; puede descargar y entregar aunque Jefatura aún no haya asignado al Validador. La solicitud y su aviso son idempotentes.
+4. El Validador ve el proyecto desde la asignación, con bienvenida y estado Esperando archivos del diseñador. Esto no crea una versión ficticia. La primera entrega real V0 crea la ronda canónica de Calidad; hereda la asignación si existe. Si V0 llegó antes, Jefatura asigna la ronda real; una solicitud abierta anteriormente apunta también a esa ronda. Se archivan las versiones aprobadas de cubierta y muestra junto a V0 en Diseño. La guía del Validador ofrece los archivos recibidos y las decisiones; sus comentarios quedan en Tripa con comentarios. El diseñador descarga esos comentarios y entrega V1/V2… en Diseño, esperando la respuesta del Validador entre entregas. Cada versión conserva la asignación individual vigente. Puede aprobar también V0 si no necesita cambios. Una reasignación revoca el acceso del Validador anterior, incluida la bienvenida.
+
+El Especialista registra los diseñadores por nombre, selecciona uno por proyecto y puede añadir su ID de miembro de Slack después. No hace falta un canal por proyecto. El bot abre o retoma la conversación individual con `conversations.open` y envía por `chat.postMessage`; reutiliza la conversación de esa persona para los proyectos que tenga asignados.
+
+Para seleccionar un diseñador y enviarle trabajo, su ID de Slack debe estar configurado. Bajo su silueta se muestra Link enviado únicamente cuando Slack confirma la entrega en el outbox. Antes de esa confirmación dice Envío del link pendiente. Al pulsar Continuar en la bienvenida cambia a Preparando los archivos; la silueta del Autor muestra Esperando para aprobación hasta recibir una versión. Las invitaciones tienen clave única para que un doble clic no duplique el aviso. Un enlace antiguo sin entregas ni versiones puede adaptarse al elegir diseñador, conservando los archivos fuente; una entrega histórica con trabajo registrado conserva su revisión anterior.
+
+Para activar los avisos, crear una aplicación de Slack de PanHouse, conceder al bot `chat:write` e `im:write`, instalarla en el workspace y configurar `SLACK_BOT_TOKEN` únicamente en el entorno del servidor/worker. Registrar los IDs de miembro de los diseñadores en Diseño. No pegar el token en el frontend ni en el chat. El worker existente `npm run worker` procesa `design_slack_outbox` cada minuto; los avisos permanecen pendientes si falta configuración y los fallos se reintentan a los 15 minutos. No se enviaron mensajes reales durante la implementación. Los archivos se entregan en la guía de PanHouse; Slack contiene el aviso y el enlace.
+
+Las migraciones 0123–0125 son aditivas. El almacenamiento privado editorial debe persistir y entrar en las copias de seguridad, igual que el resto de archivos privados del Portal del Autor.
