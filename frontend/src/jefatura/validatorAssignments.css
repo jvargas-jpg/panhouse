@@ -1,0 +1,62 @@
+.ja-team-tabs { display: flex; gap: 24px; border-bottom: 1px solid #303238; margin-bottom: 22px; }
+.ja-team-tabs button { padding: 10px 0 14px; border-bottom: 2px solid transparent; color: #a2a7b0; font-size: 13px; }
+.ja-team-tabs button[aria-pressed=true] { border-color: #e9bd58; color: #edc65f; font-weight: 650; }
+.va-workspace { min-width: 0; font-size: 13px; }
+.va-workspace svg { width: 18px; height: 18px; flex: none; }
+.va-kpis .cd-kpi { min-height: 132px; }
+.va-kpis .cd-kpi:hover { transform: none; border-color: #33353a; }
+.va-layout { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: 12px; align-items: start; }
+.va-panel { min-width: 0; border: 1px solid #303238; background: #191b1e; }
+.va-panel-heading { padding: 20px; border-bottom: 1px solid #303238; }
+.va-panel-heading h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 650; }
+.va-panel-heading h2 > span { color: #d9bf7c; background: #353020; font-size: 11px; padding: 3px 7px; }
+.va-panel-heading p,.va-team-note { color: #a2a7b0; font-size: 12px; line-height: 1.7; margin-top: 7px; }
+.va-tools { padding: 16px 20px; display: grid; gap: 12px; border-bottom: 1px solid #303238; }
+.va-tools .ph-search { width: 100%; }
+.va-tools > div { display: flex; flex-wrap: wrap; gap: 7px; }
+.va-tools button { padding: 6px 10px; border: 1px solid #393d44; color: #aeb2bc; font-size: 11px; }
+.va-tools button[aria-pressed=true] { color: #edc65f; background: #302919; border-color: #6c5730; }
+.va-task-list { max-height: 470px; overflow: auto; }
+.va-task { display: flex; align-items: center; gap: 12px; padding: 18px; text-align: left; width: 100%; border-bottom: 1px solid #303238; }
+.va-task > span:nth-child(2) { flex: 1; min-width: 0; }
+.va-task strong,.va-task small { display: block; overflow-wrap: anywhere; }
+.va-task strong { color: #eeece5; font-size: 13px; }
+.va-task small { color: #a1a6b0; font-size: 11px; margin-top: 5px; line-height: 1.6; }
+.va-task-icon,.va-avatar { display: grid; place-items: center; width: 34px; height: 34px; color: #ddbd71; background: #342a17; flex: none; }
+.va-avatar { border-radius: 50%; font-size: 11px; }
+.va-state { display: inline-block; background: #252a32; color: #bdc6d6; padding: 4px 7px; margin-top: 6px; font-size: 10px; }
+.va-state-gold,.va-recommended { color: #edc65f; background: #392f19; }
+.va-selected { background: #28241a; box-shadow: inset 3px 0 #e7bb54; }
+.va-task:hover { background: #242321; }
+.va-assignment { border-top: 1px solid #5b4b2c; padding: 22px; }
+.va-assignment h3 { margin: 6px 0; font-size: 17px; font-weight: 650; }
+.va-assignment > p,.va-assignment form p { color: #aeb3bf; font-size: 12px; line-height: 1.7; }
+.va-assignment > a { display: inline-block; color: #edc65f; margin-top: 8px; font-size: 11px; }
+.va-assignment form { display: grid; gap: 15px; margin-top: 20px; }
+.va-assignment form label { display: grid; gap: 8px; font-size: 12px; }
+.va-assignment input { min-width: 0; max-width: 100%; padding: 10px; border: 1px solid #43474e; background: #121518; color: #e5e5e4; }
+.va-candidates { display: grid; min-width: 0; }
+.va-candidate { padding: 18px 20px; border-bottom: 1px solid #303238; min-width: 0; }
+.va-person-heading { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+.va-person-heading strong { font-size: 13px; overflow-wrap: anywhere; flex: 1; min-width: 60px; }
+.va-person-heading b { font-size: 24px; font-weight: 650; text-align: right; }
+.va-person-heading b small { display: block; font-size: 9px; color: #a4a8b1; font-weight: 400; }
+.va-recommended { font-size: 9px; padding: 3px 6px; }
+.va-person-stats { display: flex; flex-wrap: wrap; gap: 10px; color: #a7aeb9; font-size: 10px; margin: 13px 0 8px; }
+.va-overdue { color: #f2a0a0; }
+.va-pages { font-size: 10px; color: #959ca8; line-height: 1.6; }
+.va-candidate details { margin-top: 10px; font-size: 11px; color: #d4bd86; }
+.va-candidate details li { border-top: 1px solid #36372f; padding: 9px 0; }
+.va-candidate details li strong,.va-candidate details li span { display: block; overflow-wrap: anywhere; }
+.va-candidate details li span { color: #a8aeb8; font-size: 10px; margin-top: 4px; }
+.va-team-note { padding: 12px 20px 20px; }
+.va-empty { padding: 30px 20px; color: #9ea6b3; font-size: 12px; line-height: 1.8; text-align: center; }
+.va-empty svg { margin: 0 auto 10px; color: #8ec8a4; }
+.va-empty h3 { color: #e6e5e0; font-weight: 600; }
+.va-error { padding: 16px; color: #f2a0a0; background: #321f24; font-size: 12px; }
+.va-notice { margin: 0 0 16px; padding: 14px 18px; color: #9dd2b1; background: #192a21; }
+.va-integration { margin: 18px 0; padding: 14px; border: 1px solid #303238; color: #969ea9; font-size: 11px; }
+.va-integration p { margin-top: 10px; line-height: 1.7; }
+.va-workspace button:disabled { opacity: .5; cursor: not-allowed; }
+@media(max-width:1199px) { .va-layout { grid-template-columns: minmax(0,1fr); } }
+@media(max-width:639px) { .va-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); } .va-kpis .cd-kpi { padding: 13px; } .va-panel-heading,.va-candidate { padding: 16px; } .va-task { padding: 14px; } .va-task-icon { display: none; } .va-assignment { padding: 16px; } .va-person-heading { gap: 7px; } .jac-history li { flex-direction: column; gap: 5px; } .jac-history li > span { text-align: left; } }

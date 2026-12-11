@@ -113,12 +113,20 @@ export interface CapacidadJefatura {
   activos: number;
   express: number;
   enRiesgo: number;
+  rotacionCarga?: RotacionCargaJefatura;
   servicios: {
     codigo: string;
     nombre: string;
     cantidad: number;
     carga: number;
   }[];
+}
+export interface RotacionCargaJefatura {
+  saldo: number;
+  pesoLigero: number;
+  pesoReferencia: number;
+  sinFechas: number;
+  movimientos: { proyectoId: string; codigo: string; servicio: string; peso: number; completadoEn: string; tipo: 'intenso' | 'ligero'; variacion: number; saldo: number }[];
 }
 export interface SolicitudJefatura {
   id: string;

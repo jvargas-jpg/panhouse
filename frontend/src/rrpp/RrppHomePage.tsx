@@ -104,7 +104,7 @@ export function RrppHomePage() {
 
 
       contentMaxWidth="max-w-[1600px]"
-      contentClassName="px-4 py-8 sm:px-7"
+      contentClassName="rrpp-home"
       overlays={
         <>
           {revision && (
@@ -128,25 +128,14 @@ export function RrppHomePage() {
         </>
       }
     >
-      <header className="mb-5">
-        <h1 className="text-[26px] font-bold leading-8 tracking-tight text-gray-900">
-          Bienvenido, {usuario?.nombre ?? '…'}
-        </h1>
-        <p className="mt-2 text-base leading-6 text-slate-500">
+      <header className="cd-header rrpp-home-header"><div>
+        <span className="cd-eyebrow">PANHOUSE / RRPP</span>
+        <h1>Bienvenido, {usuario?.nombre ?? '…'}<span>.</span></h1>
+        <p>
           Gestiona nuevos ingresos, aprobaciones y acciones de RRPP para los
           proyectos editoriales.
         </p>
-        <nav
-          aria-label="Navegación RRPP"
-          className="mt-4 flex flex-wrap gap-3 text-xs text-slate-600 md:hidden"
-        >
-          <Link to="/">Inicio</Link>
-          <Link to="/?vista=ingresos">Ingresos</Link>
-          <Link to="/?vista=proyectos">Proyectos</Link>
-          <Link to="/?vista=lanzamientos">Lanzamientos y eventos</Link>
-          <Link to="/rrpp/metricas">Indicadores</Link>
-        </nav>
-      </header>
+      </div></header>
       <RrppKpis
         kpis={query.data?.kpis}
         loading={query.isLoading}

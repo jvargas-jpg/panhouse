@@ -1,11 +1,16 @@
 import {describe,it,expect} from 'vitest';
 import type {GuidePath,ProjectGuide} from '../../../shared/projectGuide';
 import type {PreparacionProyecto} from '../../../shared/operacionEspecialista';
-import {projectEntryPath} from './projectGuideNavigation';
+import {canonicalGuideProcess,projectEntryPath} from './projectGuideNavigation';
 const path=(id:string,state:GuidePath['state']='Disponible',task?:GuidePath['preparationTask'])=>({id,state,preparationTask:task} as GuidePath);
 const guide=(currentPath:string,paths:GuidePath[])=>({mode:'operate',currentPath,paths} as ProjectGuide);
 const ready={recibidoEn:'2026-11-24T12:00:00Z',workspace:{status:'READY',contextChanged:false}} as PreparacionProyecto;
 describe('Entrada al proyecto según el recorrido',()=>{
+ it('dirige los enlaces antiguos de Calidad y aprobaciones internas al recorrido de Diseño',()=>{
+  const g=guide('diseno',[{...path('diseno','Esperando tercero'),designHandoff:true}]);
+  expect(canonicalGuideProcess(g,'calidad')).toBe('diseno');expect(canonicalGuideProcess(g,'aprobacion_autor')).toBe('diseno');
+  expect(canonicalGuideProcess(guide('calidad',[path('calidad')]),'calidad')).toBe('calidad');
+ });
  it('una bienvenida verde avanza por las tareas independientes antes de solicitar Editor',()=>{
   const g=guide('edicion',[path('preparacion_inicial','Completado'),path('primer_contacto','Completado','contact'),path('organizar_documentos','Disponible','documents'),path('programar_extraccion','Completado','extraction_schedule'),path('edicion')]);
   expect(projectEntryPath(g,ready)).toBe('organizar_documentos');

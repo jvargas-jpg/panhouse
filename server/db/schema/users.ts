@@ -10,6 +10,7 @@ export const users = pgTable('usuarios', {
   email: text('email').notNull().unique(),
   passwordHash: text('password_hash').notNull(),
   nombre: text('nombre').notNull(),
+  avatarUrl: text('avatar_url'),
   rol: rolEnum('rol').$type<Rol>().notNull(),
   activo: boolean('activo').notNull().default(true),
   accountType: text('account_type').$type<'internal' | 'external'>().notNull().default('internal'),

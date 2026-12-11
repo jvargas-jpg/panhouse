@@ -24,6 +24,27 @@ describe('Validadores: asignaciones individuales y ciclo real de Drive', () => {
  async function decide(result: 'comentarios' | 'todos_aplicados', key = randomUUID(), assignmentId?: string) { const id = assignmentId ?? (await detail()).assignmentId; return call('ana', 'POST', `/validaciones/${phaseId}/decision`, { result, key, assignmentId: id }); }
  function delivery(version: number, extras: Partial<StorageItem> = {}) { const f: StorageItem = { providerFileId: `file-${randomUUID()}`, name: `V${version}.pdf`, mimeType: 'application/pdf', webViewLink: null, parents: [folderId], appProperties: {}, size: 100, contributorEmails: ['design@example.test'], modifiedAt: new Date(Date.now() + 1000).toISOString(), ...extras }; files.push(f); return f; }
  async function detect(version: number) { delivery(version); expect(await detectValidationDeliveries()).toEqual({ received: 1 }); const [v] = await db.select().from(disenoVersiones).where(and(eq(disenoVersiones.disenoId, designId), eq(disenoVersiones.numero, version))); phaseId = v!.calidadFaseId!; return v!; }
+ it('la carga usa las revisiones actuales, distingue avance y vencimientos y excluye asignaciones obsoletas o proyectos cerrados', async () => {
+  await assign();
+  await db.update(fichaCalidadFases).set({ cantidadPaginas: 240, dueAt: new Date(Date.now() - 86400000) }).where(eq(fichaCalidadFases.id, phaseId));
+  expect((await call('ana', 'POST', `/validaciones/${phaseId}/iniciar`)).statusCode).toBe(200);
+  const [obsolete] = await db.insert(workItems).values({ proyectoId: p.id, tipo: 'calidad', estado: 'pendiente', businessKey: 'obsolete-qa' }).returning();
+  await db.insert(projectAssignments).values({ proyectoId: p.id, workItemId: obsolete!.id, tipo: 'validador', usuarioId: ana.id });
+  let candidates = (await call('chief', 'GET', '/validaciones/candidatos')).json().items;
+  expect(candidates.find((c: any) => c.id === ana.id)).toMatchObject({ pending: 1, reviewing: 1, waitingDesign: 0, overdue: 1, knownPages: 240, unknownPages: 0 });
+  expect(candidates.find((c: any) => c.id === ana.id).assignments.map((a: any) => a.id)).toEqual([phaseId]);
+  expect(candidates[0].id).toBe(other.id);
+  await db.update(proyectos).set({ estado: 'culminado' }).where(eq(proyectos.id, p.id));
+  candidates = (await call('chief', 'GET', '/validaciones/candidatos')).json().items;
+  expect(candidates.find((c: any) => c.id === ana.id).pending).toBe(0);
+ });
+ it('una espera de nueva versión conserva la responsabilidad sin contar revisión en curso ni vencimiento', async () => {
+  await assign(); await upload();
+  expect((await decide('comentarios')).statusCode).toBe(200);
+  const anaLoad = (await call('chief', 'GET', '/validaciones/candidatos')).json().items.find((c: any) => c.id === ana.id);
+  expect(anaLoad).toMatchObject({ pending: 1, reviewing: 0, waitingDesign: 1, overdue: 0 });
+  expect(anaLoad.assignments[0]).toMatchObject({ id: phaseId, waitingDesign: true, dueAt: null });
+ });
  beforeEach(async () => {
   await limpiarBaseDeDatos(); app = buildApp(); await app.ready();
   specialist = await crearUsuario('especialista'); chief = await crearUsuario('jefe_area'); ana = await crearUsuario('validador'); other = await crearUsuario('validador');
@@ -110,6 +131,8 @@ describe('Validadores: asignaciones individuales y ciclo real de Drive', () => {
   expect((await call('chief', 'POST', `/validaciones/${phaseId}/asignar`, { validatorId: ana.id })).statusCode).toBe(200);
   expect((await call('specialist', 'POST', `/validaciones/diseno/${b.design.id}/solicitar-cubierta`)).statusCode).toBe(200);
   await upload(); expect((await decide('comentarios')).statusCode).toBe(200);
+  expect((await call('ana', 'GET', '/validaciones/')).json().items.find((i: any) => i.id === phaseId)).toMatchObject({waitingForDesign:true,expectedVersion:'V1',status:'Esperando V1 del diseñador'});
+  expect(await detail()).toMatchObject({waitingForDesign:true,expectedVersion:'V1',canApprove:false,materials:[]});
   const [coverMail] = await db.select().from(validationDeliveryOutbox).where(eq(validationDeliveryOutbox.versionId, (await db.select().from(disenoVersiones).where(eq(disenoVersiones.disenoId, b.design.id)))[0]!.id)); expect(coverMail!.message).toContain('Cubierta_V1.pdf');
   delivery(1, { name: 'Cubierta_V1.pdf', parents: [b.folder] }); expect(await detectValidationDeliveries()).toEqual({ received: 1 });
   const next = (await call('ana', 'GET', '/validaciones/')).json().items.find((i: any) => i.context === 'SOPORTE_EDITORIAL'); expect(next.version).toBe('V1'); phaseId = next.id;
@@ -130,14 +153,23 @@ describe('Validadores: asignaciones individuales y ciclo real de Drive', () => {
   const first = await upload(); expect(first.name).toMatch(/^V0_F1_R1_correcciones_a_aplicar_[a-f0-9-]+\.pdf$/); expect(uploaded[0]!.parentFolderId).toBe(commentsFolder);
   const key = randomUUID(), a = (await detail()).assignmentId;
   const responses = await Promise.all([decide('comentarios', key, a), decide('comentarios', key, a)]); expect(responses.map(r => r.statusCode)).toEqual([200, 200]);
-  expect((await call('ana', 'GET', '/validaciones/')).json().items).toHaveLength(0);
+  expect((await call('ana', 'GET', '/validaciones/')).json().items).toEqual([expect.objectContaining({id:phaseId,version:'V0',waitingForDesign:true,expectedVersion:'V1',status:'Esperando V1 del diseñador'})]);
+  expect(await detail()).toMatchObject({waitingForDesign:true,expectedVersion:'V1',canApprove:false,upload:null,materials:[]});
+  expect((await call('other','GET',`/validaciones/${phaseId}`)).statusCode).toBe(404);
+  expect((await call('ana','GET',`/validaciones/${phaseId}/archivo`)).statusCode).toBe(404);
+  expect((await call('ana','POST',`/validaciones/${phaseId}/iniciar`)).statusCode).toBe(409);
+  expect((await decide('todos_aplicados')).statusCode).toBe(409);
+  expect((await call('ana','POST',`/validaciones/${phaseId}/archivo`,{name:'comments.pdf',key:randomUUID(),contentBase64:pdf})).statusCode).toBe(409);
   const center = await call('specialist', 'GET', `/proyectos/${p.id}/command-center`); expect(center.statusCode).toBe(200);
-  const quality = center.json().procesos.find((process: any) => process.tipo === 'calidad'); expect(quality.assignee).toBe(ana.nombre); expect(quality.estado).toBe('En curso'); expect(quality.detalle).toContain('Esperando nueva versión de Diseño');
+  const quality = center.json().procesos.find((process: any) => process.tipo === 'calidad'); expect(quality.assignee).toBe(ana.nombre); expect(quality.estado).toBe('En curso'); expect(quality.detalle).toContain('Esperando V1 del diseñador');
   const sent: string[] = []; await deliverValidationMail(async m => { sent.push(m.recipient); }); await deliverValidationMail(async m => { sent.push(m.recipient); }); expect(sent).toEqual(['design@example.test']);
   await detect(1); expect((await detail()).canApprove).toBe(true); expect((await detail()).materials.some((m: any) => m.role === 'previous_comments')).toBe(true);
+  expect((await call('ana', 'GET', '/validaciones/')).json().items).toEqual([expect.objectContaining({id:phaseId,version:'V1'})]);
+  expect((await detail()).waitingForDesign).toBeUndefined();
   expect((await decide('comentarios')).statusCode).toBe(409);
   const second = await upload(); expect(second.fileId).not.toBe(first.fileId); expect(second.name).toMatch(/^V1_F2_R1_/);
   expect((await decide('comentarios')).statusCode).toBe(200);
+  expect(await detail()).toMatchObject({waitingForDesign:true,expectedVersion:'V2',status:'Esperando V2 del diseñador'});
   await detect(2); expect((await detail()).canApprove).toBe(true); expect((await detail()).upload).toBeNull();
   const completed = phaseId; expect((await decide('todos_aplicados')).statusCode).toBe(200);
   const [project] = await db.select().from(proyectos).where(eq(proyectos.id, p.id)); expect(project!.estado).toBe(p.estado);
@@ -146,8 +178,10 @@ describe('Validadores: asignaciones individuales y ciclo real de Drive', () => {
   const [version] = await db.select().from(disenoVersiones).where(and(eq(disenoVersiones.disenoId, designId), eq(disenoVersiones.numero, 2))); phaseId = version!.calidadFaseId!;
   expect(phaseId).not.toBe(completed); await assign(); expect((await detail()).phaseNumber).toBe(3); expect((await detail()).canApprove).toBe(false);
   await upload(); expect((await decide('comentarios')).statusCode).toBe(200);
+  expect(await detail()).toMatchObject({waitingForDesign:true,expectedVersion:'V3',status:'Esperando V3 del diseñador'});
   await detect(3); expect((await detail()).phaseNumber).toBe(4); expect((await detail()).canApprove).toBe(true);
   await upload(); expect((await decide('comentarios')).statusCode).toBe(200);
+  expect(await detail()).toMatchObject({waitingForDesign:true,expectedVersion:'V4',status:'Esperando V4 del diseñador'});
   await detect(4); expect((await decide('todos_aplicados')).statusCode).toBe(200);
   expect((await db.select().from(proyectos).where(eq(proyectos.id, p.id)))[0]!.estado).toBe(p.estado);
   const phases = await db.select().from(fichaCalidadFases); expect(phases).toHaveLength(6); expect(phases.filter(q => q.aprobado === true)).toHaveLength(2);

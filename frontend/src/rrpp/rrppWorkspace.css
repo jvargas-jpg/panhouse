@@ -1,0 +1,27 @@
+/* RRPP shares the full-width shell and brand accents with Comercial. */
+.rrpp-workspace { --ph-line: #303238; --ph-line-soft: #282b30; }
+.rrpp-workspace .cw-page-scroll :is(div,section,article,aside,ul):is(.rounded-lg,.rounded-xl,.rounded-2xl).border {
+  border-radius: 0;
+  border-color: #303238;
+  box-shadow: none;
+}
+.rrpp-workspace .cw-page-scroll :is(div,section,article,aside).bg-white { background-color: #191b1e; }
+.rrpp-workspace .rrpp-i-card { border-radius: 0; background: #191b1e; }
+.rrpp-workspace :is(.sr-summary-card,.sr-request,.sr-detail,.sr-box) { border-radius: 0; }
+.rrpp-workspace .sr-tabs button[aria-current] { background: var(--ph-gold-soft); color: var(--ph-gold-text); border-color: #65532c; }
+.rrpp-workspace .rrpp-home > .grid,
+.rrpp-workspace .rrpp-home > .grid > aside { gap: 12px; }
+.rrpp-workspace .rrpp-home-header { margin-bottom: 25px; }
+.rrpp-workspace .rrpp-home-kpis .cd-kpi { min-height: 130px; }
+.rrpp-workspace .rrpp-home-kpis .cd-kpi:disabled { cursor: wait; opacity: .7; }
+.rrpp-workspace .rrpp-home-kpis .cd-kpi:disabled:hover { transform: none; }
+.rrpp-workspace .rrpp-home-kpis .cd-kpi-value { margin-top: 12px; margin-bottom: 18px; }
+.rrpp-workspace .rrpp-home-kpis .cd-kpi-bottom { margin-top: auto; }
+.rrpp-workspace .rrpp-home-header p { max-width: 760px; line-height: 1.6; }
+.rrpp-workspace .rrpp-home aside section > div > a { color: #edc65f; }
+.rrpp-workspace .cw-page-scroll header nav[aria-label="Navegación RRPP"] { display: none; }
+@media(max-width:767px) {
+  .rrpp-workspace .rrpp-home-header h1 { font-size: 28px; }
+  .rrpp-workspace .rrpp-home-kpis .cd-kpi { min-height: 145px; }
+  .rrpp-workspace .rrpp-home-kpis .cd-kpi-top { align-items: flex-start; }
+}

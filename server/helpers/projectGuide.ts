@@ -14,6 +14,7 @@ import { preparationPaths, preparationWelcome } from './preparationPaths.js';
 import { projectPlanning, type PolicyMap } from './planning/projectPlan.js';
 import { policiesFromRows } from './planning/policies.js';
 import { stageTimingId } from './planning/stageTiming.js';
+import {manuscriptJourneyState} from '../../shared/designJourneyState.js';
 import {designHandoffStage} from './designHandoff.js';
 import { INITIAL_PREPARATION_DOCUMENTS } from '../../shared/preparationDocuments.js';
 import {editorialTracking} from '../../shared/editorialAssets.js';
@@ -28,10 +29,11 @@ type Context = Pick<ProjectCommandCenter, 'preparacion' | 'procesos'>;
 /** One read projection for both project detail and portfolio; no persisted guide state. */
 export function guideProcesses(f: WorkflowFacts, activations: ContextoActivacion[]): ProcesoProyecto[] {
  const alias=(code:string)=>code==='digital'?'soporte_digital':code;
- const ignored=new Set(['proyecto','ingreso','intake_rrpp','asignacion_especialista']);
+ const ignored=new Set(['proyecto','ingreso','intake_rrpp','asignacion_especialista','aprobacion_autor']);
  const configured=f.configuration.filter(c=>!ignored.has(c.code));
  const types=new Set(configured.length ? configured.map(c=>alias(c.code)) : Object.keys(PROCESOS_OPERATIVOS).filter(t=>!['revision_interna_cubierta','validacion_cubierta'].includes(t)));
  for(const w of f.works)if(!ignored.has(w.tipo))types.add(w.tipo);
+ if(f.designHandoffs.some(h=>h.journey&&h.layoutDesignId))types.delete('calidad');
  const hasSpecialist=f.assignments.some(a=>a.tipo==='especialista'&&!a.workItemId) ? f.assignments.some(a=>a.tipo==='especialista'&&!a.workItemId&&!a.finalizadoEn) : !!f.p.especialistaId;
  if(hasSpecialist)types.add('preparacion_inicial'); else types.delete('preparacion_inicial');
  if(f.serviceCode==='SE'&&!f.works.some(w=>w.tipo==='edicion'))types.delete('edicion');
@@ -248,15 +250,19 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
     requestedAt=iso(row?.issuedAt);waitingSince=waiting?requestedAt:null;action={kind:'native',label:currentStep};
     if(row?.journey){
      const j=row.journey,approved=(['cover','sample'] as const).every(s=>j.reviews[s]?.at(-1)?.status==='approved'),latest=j.manuscriptVersions?.at(-1),q=latest?facts.quality.find(q=>q.id===latest.validationId):undefined;
-     complete=!!q?.aprobado;const validatorAssigned=assignments.some(a=>a.a.tipo==='validador'&&a.a.workItemId===(q?.workItemId??j.validatorWorkId));
-     waiting=complete?null:!approved?'Diseñador / Autor':!j.validatorRequestedAt?null:!validatorAssigned?'Jefatura':latest&&!q?.revisadoEn?'Validador':'Diseñador externo';
-     currentStep=complete?'Tripa validada':!approved?j.startedAt?'Cubierta y muestra en revisión del Autor':'Esperar inicio del diseñador':!j.specialistContinuedAt?'Continuar después de la aprobación del Autor':!j.validatorRequestedAt?'Solicitar Validador':!validatorAssigned?'Esperar asignación de Validador':latest?q?.revisadoEn?'Diseñador aplicando comentarios':q?.iniciadoEn?'Validador revisando V'+latest.number:'Esperando respuesta del Validador':'Diseñador preparando V0 Tripa';
-     canAct=!complete&&approved&&!j.validatorRequestedAt;
-     instruction='El Autor aprueba cubierta y muestra. Luego el Especialista solicita Validador a Jefatura mientras el diseñador prepara la tripa completa desde su nueva bienvenida.';
-     steps=[step('initial','Cubierta y muestra aprobadas por el Autor',[req('author-design','Ambos archivos aprobados',approved,'approval_requests')]),step('validator','Solicitar y asignar Validador',[req('request-validator','Validador solicitado',j.validatorRequestedAt,'design_handoffs')]),step('tripa','Revisar versiones de la tripa',[req('tripa-approved','Tripa aprobada por el Validador',complete,'ficha_calidad_fases')])];
+     const validator=assignments.find(a=>a.a.tipo==='validador'&&a.a.workItemId===(q?.workItemId??j.validatorWorkId)),state=manuscriptJourneyState(j,q,!!validator);
+     complete=state.complete;
+     waiting=complete?null:!approved?'Diseñador / Autor':!j.specialistContinuedAt||!j.validatorRequestedAt?null:state.waitingFor;
+     currentStep=complete?state.currentStep:!approved?j.startedAt?'Cubierta y muestra en revisión del Autor':'Esperar inicio del diseñador':!j.specialistContinuedAt?'Continuar después de la aprobación del Autor':!j.validatorRequestedAt?'Solicitar Validador':state.currentStep;
+     canAct=!complete&&approved&&(!j.validatorRequestedAt||state.canRequestPackage);
+     assignee=waiting==='Autor'?facts.authorName:waiting==='Validador'?validator?.name??null:waiting==='Jefatura'?null:facts.designContacts[0]?.name??null;
+     waitingSince=waiting==='Autor'?iso(facts.approvals.find(r=>r.id===j.reviews.manuscript?.at(-1)?.approvalId)?.requestedAt):waiting==='Validador'?iso(q?.solicitadoEn):iso(q?.revisadoEn);
+     dueAt=waiting==='Autor'?iso(facts.approvals.find(r=>r.id===j.reviews.manuscript?.at(-1)?.approvalId)?.dueAt):waiting==='Validador'?iso(q?.dueAt):null;
+     instruction='El Validador prepara V0 con comentarios. Diseño aplica los ajustes y el Validador confirma antes de enviar al Autor. Si el Autor devuelve comentarios, pasan al Validador y después al diseñador; el Validador confirma la nueva versión y se reenvía al Autor. Tras su aprobación comienza la Revisión Final.';
+     steps=[step('initial','Cubierta y muestra aprobadas por el Autor',[req('author-design','Ambos archivos aprobados',approved,'approval_requests')]),step('validator','Validar la tripa y obtener aprobación del Autor',[req('author-manuscript','Tripa aprobada por el Autor',j.authorApprovedVersionId,'approval_requests')]),step('final-review','Revisión Final',[req('final-review','Comentarios finales aplicados y confirmados',j.finalReviewApprovedAt,'ficha_calidad_fases')]),step('package','Solicitar y recibir paquete final',[req('final-package','Paquete final recibido',j.finalPackage,'design_handoffs')])];
      action={kind:'native',label:currentStep};
     }
-    assignee=facts.designContacts[0]?.name??assignee;
+    if(!row?.journey)assignee=facts.designContacts[0]?.name??assignee;
     const setup=!row||!!row.journey&&!row.issuedAt||!row.journey&&!row.completedAt&&!Object.keys(row.deliveries).length&&!facts.versions.length;
     if(setup){waiting=null;canAct=handoff.ready;currentStep=row?.designerId?'Preparar archivos y enviar por Slack':'Elegir diseñador';instruction='Elige al diseñador, prepara los archivos y envía su guía por Slack. Después verás el seguimiento del Autor y el diseñador.';steps=[step('designer','Elegir diseñador',[req('designer','Diseñador seleccionado',row?.designerId,'design_handoffs')]),step('material','Preparar archivos',[req('files','Muestra, tripa y sinopsis preparadas',(['sample','manuscript','synopsis'] as const).every(s=>row?.sources[s]),'design_handoffs')]),step('tracking','Autor y diseñador',[req('sent','Invitación preparada para Slack',row?.issuedAt,'design_handoffs')])];action={kind:'native',label:currentStep};}
    }

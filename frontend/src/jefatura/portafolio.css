@@ -30,19 +30,19 @@
 }
 .jp-account-logout {
   font-size: 10px;
-  color: #7f8ea3;
+  color: var(--ph-muted);
   padding: 4px;
   border-radius: 4px;
 }
 .jp-account-logout:hover {
-  background: #edf1f6;
+  background: var(--ph-info-bg);
 }
 .jp-explorer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 30%);
   gap: 16px;
   align-items: start;
-  color: #13243d;
+  color: var(--ph-ink);
   font-size: 12px;
 }
 .jp-list-column {
@@ -60,15 +60,15 @@
   gap: 8px;
   min-height: 82px;
   padding: 14px 10px;
-  border: 1px solid #e4eaf1;
+  border: 1px solid var(--ph-line);
   border-radius: 10px;
   background: var(--ph-surface);
   text-align: left;
-  color: #66758e;
+  color: var(--ph-muted);
   transition: background 0.15s;
 }
 .jp-stat:hover {
-  background: #faf7ed;
+  background: var(--ph-gold-soft);
 }
 .jp-stat > span:last-child {
   font-size: 10px;
@@ -80,7 +80,7 @@
   font-size: 22px;
   font-weight: 700;
   line-height: 1;
-  color: #12243e;
+  color: var(--ph-ink);
 }
 .jp-stat-icon {
   display: flex;
@@ -90,8 +90,8 @@
   height: 26px;
   flex-shrink: 0;
   border-radius: 7px;
-  color: #657793;
-  background: #f7f9fc;
+  color: var(--ph-muted);
+  background: var(--ph-info-bg);
 }
 .jp-stat-icon svg {
   width: 19px;
@@ -99,20 +99,20 @@
 }
 .jp-stat-porAsignar .jp-stat-icon,
 .jp-stat-express .jp-stat-icon {
-  color: #b7871b;
-  background: #fff8e6;
+  color: var(--ph-gold-text);
+  background: var(--ph-gold-soft);
 }
 .jp-stat-enProduccion .jp-stat-icon {
-  color: #167cdc;
-  background: #edf7ff;
+  color: var(--ph-ink);
+  background: var(--ph-info-bg);
 }
 .jp-stat-enRiesgo .jp-stat-icon {
-  color: #e3384a;
-  background: #fff1f3;
+  color: var(--ph-danger);
+  background: var(--ph-danger-bg);
 }
 .jp-stat-completados .jp-stat-icon {
-  color: #178962;
-  background: #eef9f4;
+  color: var(--ph-success);
+  background: var(--ph-success-bg);
 }
 .jp-group-tabs {
   display: flex;
@@ -120,7 +120,7 @@
   justify-content: space-between;
   gap: 3px;
   padding: 4px;
-  border: 1px solid #e4eaf1;
+  border: 1px solid var(--ph-line);
   border-radius: 9px;
   background: var(--ph-surface);
   margin-bottom: 14px;
@@ -136,19 +136,19 @@
   border-radius: 24px;
   white-space: nowrap;
   font-size: 11px;
-  color: #465b7a;
+  color: var(--ph-muted);
 }
 .jp-group-tabs button.active {
   color: white;
-  background: #153252;
+  background: var(--ph-surface);
   box-shadow: 0 2px 4px #132c4f15;
   font-weight: 600;
 }
 .jp-group-tabs button > span {
   padding: 2px 6px;
   border-radius: 20px;
-  color: #475c76;
-  background: #f0f3f7;
+  color: var(--ph-muted);
+  background: var(--ph-info-bg);
   font-size: 10px;
   min-width: 20px;
   text-align: center;
@@ -165,11 +165,11 @@
   gap: 8px;
   flex: 1 1 210px;
   min-width: 170px;
-  border: 1px solid #dfe6ef;
+  border: 1px solid var(--ph-line);
   border-radius: 7px;
   background: var(--ph-surface);
   padding: 0 10px;
-  color: #8293ab;
+  color: var(--ph-subtle);
   height: 35px;
 }
 .jp-search input {
@@ -179,32 +179,32 @@
   border: 0;
   background: transparent;
   outline: none;
-  color: #243958;
+  color: var(--ph-ink);
 }
 .jp-search input::placeholder {
-  color: #9aa8bc;
+  color: var(--ph-subtle);
 }
 .jp-filters select {
   flex: 1 1 95px;
   width: 95px;
   min-width: 0;
   height: 35px;
-  border: 1px solid #dfe6ef;
+  border: 1px solid var(--ph-line);
   border-radius: 7px;
   background: var(--ph-surface);
-  color: #63748e;
+  color: var(--ph-muted);
   font-size: 11px;
   padding: 0 8px;
 }
 .jp-clear {
-  color: #2375bd;
+  color: var(--ph-ink);
   font-size: 11px;
   padding: 0 4px;
 }
 .jp-list-surface {
-  border: 1px solid #e1e7ef;
+  border: 1px solid var(--ph-line);
   border-radius: 10px;
-  background: white;
+  background: var(--ph-surface);
   box-shadow: 0 3px 15px #23456503;
   min-width: 0;
 }
@@ -222,9 +222,9 @@
   font-weight: 600;
   font-size: 9px;
   text-transform: uppercase;
-  color: #556b88;
-  background: #fafbfd;
-  border-bottom: 1px solid #e6ecf3;
+  color: var(--ph-muted);
+  background: var(--ph-info-bg);
+  border-bottom: 1px solid var(--ph-line);
 }
 .jp-table th:first-child {
   border-radius: 10px 0 0 0;
@@ -256,7 +256,7 @@
 .jp-table td {
   height: 56px;
   padding: 7px 8px;
-  border-bottom: 1px solid #eef1f6;
+  border-bottom: 1px solid var(--ph-line);
   vertical-align: middle;
   background: transparent;
 }
@@ -270,18 +270,18 @@
   background: var(--ph-bg);
 }
 .jp-table tbody tr.selected {
-  background: #fcf8ed;
+  background: var(--ph-gold-soft);
 }
 .jp-table tr.selected td {
-  border-top: 1px solid #e7c97d;
-  border-bottom: 1px solid #e7c97d;
+  border-top: 1px solid var(--ph-gold-text);
+  border-bottom: 1px solid var(--ph-gold-text);
 }
 .jp-table tr.selected td:first-child {
-  border-left: 1px solid #e7c97d;
+  border-left: 1px solid var(--ph-gold-text);
   border-radius: 7px 0 0 7px;
 }
 .jp-table tr.selected td:last-child {
-  border-right: 1px solid #e7c97d;
+  border-right: 1px solid var(--ph-gold-text);
   border-radius: 0 7px 7px 0;
 }
 .jp-project {
@@ -305,10 +305,10 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  color: #142744;
+  color: var(--ph-ink);
 }
 .jp-project > div > span {
-  color: #72829b;
+  color: var(--ph-muted);
   font-size: 10px;
   white-space: nowrap;
   overflow: hidden;
@@ -322,11 +322,11 @@
   width: 28px;
   height: 39px;
   flex-shrink: 0;
-  border: 1px solid #d9dfe5;
-  border-left: 3px solid #c0c9d4;
+  border: 1px solid var(--ph-line);
+  border-left: 3px solid var(--ph-line);
   border-radius: 3px;
-  background: linear-gradient(135deg, #f2f0e9, var(--ph-line));
-  color: #66778b;
+  background: linear-gradient(135deg, var(--ph-gold-soft), var(--ph-line));
+  color: var(--ph-muted);
 }
 .jp-cover svg {
   width: 15px;
@@ -343,7 +343,7 @@
   object-fit: cover;
 }
 .jp-code {
-  color: #70819a;
+  color: var(--ph-muted);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -352,8 +352,8 @@
   flex-direction: column;
   padding: 5px 7px;
   border-radius: 7px;
-  background: #fbf4e9;
-  color: #a56718;
+  background: var(--ph-gold-soft);
+  color: var(--ph-gold-text);
   font-size: 9px;
   line-height: 1.35;
   max-width: 100%;
@@ -364,16 +364,16 @@
 }
 .jp-service-GW,
 .jp-service-EF {
-  background: #eef7ff;
-  color: #1879d2;
+  background: var(--ph-info-bg);
+  color: var(--ph-ink);
 }
 .jp-service-SE {
-  background: #eef9f5;
-  color: #0d8665;
+  background: var(--ph-success-bg);
+  color: var(--ph-success);
 }
 .jp-service-CR {
-  background: #fdf4e7;
-  color: #a76115;
+  background: var(--ph-gold-soft);
+  color: var(--ph-gold-text);
 }
 .jp-badge {
   display: inline-flex;
@@ -389,38 +389,38 @@
   overflow-wrap: normal;
 }
 .jp-state-porAsignar {
-  color: #925e06;
-  background: #fff3cf;
+  color: var(--ph-gold-text);
+  background: var(--ph-gold-soft);
 }
 .jp-state-enProduccion {
-  color: #047758;
-  background: #e1f5ee;
+  color: var(--ph-success);
+  background: var(--ph-success-bg);
 }
 .jp-state-asignado {
-  color: #456482;
-  background: #edf2f7;
+  color: var(--ph-muted);
+  background: var(--ph-info-bg);
 }
 .jp-state-enRiesgo,
 .jp-express {
-  color: #dc1c36;
-  background: #ffeef1;
+  color: var(--ph-danger);
+  background: var(--ph-danger-bg);
 }
 .jp-state-completado {
-  color: #126ab8;
-  background: #e8f4ff;
+  color: var(--ph-ink);
+  background: var(--ph-info-bg);
 }
 .jp-state-pausado,
 .jp-state-standBy {
-  color: #775589;
-  background: #f1edf7;
+  color: var(--ph-muted);
+  background: var(--ph-info-bg);
 }
 .jp-normal {
-  color: #576984;
-  background: #f0f3f8;
+  color: var(--ph-muted);
+  background: var(--ph-info-bg);
 }
 .jp-possible {
-  color: #a86806;
-  background: #fff6e2;
+  color: var(--ph-gold-text);
+  background: var(--ph-gold-soft);
 }
 .jp-specialist {
   display: flex;
@@ -434,7 +434,7 @@
   font-size: 9px;
 }
 .jp-muted {
-  color: #8e9bac;
+  color: var(--ph-subtle);
 }
 .jp-date {
   font-size: 9px;
@@ -448,7 +448,7 @@
   width: 100%;
   font-size: 19px;
   line-height: 30px;
-  color: #667c98;
+  color: var(--ph-muted);
 }
 .jp-row-menu {
   position: absolute;
@@ -458,7 +458,7 @@
   width: 185px;
   padding: 5px;
   background: var(--ph-surface);
-  border: 1px solid #e1e7ef;
+  border: 1px solid var(--ph-line);
   border-radius: 8px;
   box-shadow: 0 8px 28px #122b5422;
 }
@@ -469,7 +469,7 @@
   border-radius: 5px;
 }
 .jp-row-menu a:hover {
-  background: #f6f4ec;
+  background: var(--ph-gold-soft);
 }
 .jp-table tr:nth-last-child(-n + 2) .jp-row-menu {
   top: auto;
@@ -481,8 +481,8 @@
   align-items: center;
   gap: 8px;
   padding: 13px;
-  color: #7c8ba3;
-  border-top: 1px solid #e7ecf2;
+  color: var(--ph-muted);
+  border-top: 1px solid var(--ph-line);
   font-size: 10px;
 }
 .jp-pagination > div {
@@ -492,15 +492,15 @@
 .jp-pagination button {
   min-width: 29px;
   padding: 7px 9px;
-  border: 1px solid #dde5ee;
+  border: 1px solid var(--ph-line);
   border-radius: 7px;
-  color: #526784;
+  color: var(--ph-muted);
   background: var(--ph-surface);
 }
 .jp-pagination button.active {
   color: var(--ph-surface);
-  background: #153252;
-  border-color: #153252;
+  background: var(--ph-surface);
+  border-color: var(--ph-line);
 }
 .jp-pagination button:disabled {
   opacity: 0.4;
@@ -510,7 +510,7 @@
 .jp-quick-empty {
   position: sticky;
   top: 0;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ph-line);
   border-radius: 11px;
   background: var(--ph-surface);
   min-width: 0;
@@ -518,13 +518,13 @@
 }
 .jp-quick {
   padding: 14px;
-  color: #13243d;
+  color: var(--ph-ink);
 }
 .jp-close {
   position: absolute;
   right: 12px;
   top: 10px;
-  color: #708198;
+  color: var(--ph-muted);
   font-size: 24px;
   line-height: 24px;
   width: 26px;
@@ -532,7 +532,7 @@
   border-radius: 5px;
 }
 .jp-close:hover {
-  background: #f0f3f8;
+  background: var(--ph-info-bg);
 }
 .jp-quick-header {
   display: flex;
@@ -571,7 +571,7 @@
   overflow-wrap: anywhere;
 }
 .jp-quick-header p {
-  color: #687d97;
+  color: var(--ph-muted);
   font-size: 11px;
   margin: 7px 0;
 }
@@ -579,7 +579,7 @@
   display: block;
   font-size: 10px;
   line-height: 1.5;
-  color: #7b8ba2;
+  color: var(--ph-muted);
 }
 .jp-quick-header i {
   font-style: normal;
@@ -588,20 +588,20 @@
 .jp-detail-tabs {
   display: flex;
   justify-content: space-between;
-  border-bottom: 1px solid #e9edf4;
+  border-bottom: 1px solid var(--ph-line);
   margin: 0 -2px 14px;
   gap: 2px;
 }
 .jp-detail-tabs button {
   padding: 10px 4px 11px;
   font-size: 10px;
-  color: #62738e;
+  color: var(--ph-muted);
   border-bottom: 2px solid transparent;
   white-space: nowrap;
 }
 .jp-detail-tabs button.active {
-  border-color: #bb9226;
-  color: #11263f;
+  border-color: var(--ph-gold-text);
+  color: var(--ph-ink);
   font-weight: 700;
 }
 .jp-quick-content {
@@ -611,7 +611,7 @@
   min-width: 0;
 }
 .jp-context {
-  border: 1px solid #e5ebf2;
+  border: 1px solid var(--ph-line);
   border-radius: 8px;
   padding: 10px;
 }
@@ -628,11 +628,11 @@
 .jp-context p {
   font-size: 12px;
   line-height: 1.4;
-  color: #75859e;
+  color: var(--ph-muted);
   margin-top: 6px;
 }
 .jp-context .jp-risk-note {
-  color: #ad3043;
+  color: var(--ph-danger);
 }
 .jp-detail-grid {
   display: grid;
@@ -640,7 +640,7 @@
   gap: 7px;
 }
 .jp-detail-data {
-  border: 1px solid #e5ebf2;
+  border: 1px solid var(--ph-line);
   border-radius: 8px;
   padding: 8px;
   display: flex;
@@ -653,7 +653,7 @@
   width: 18px;
   height: 18px;
   flex-shrink: 0;
-  color: #5b7393;
+  color: var(--ph-muted);
 }
 .jp-detail-data > div {
   min-width: 0;
@@ -661,7 +661,7 @@
 .jp-detail-data span {
   display: block;
   font-size: 11px;
-  color: #8090a6;
+  color: var(--ph-muted);
   margin-bottom: 3px;
 }
 .jp-detail-data strong {
@@ -674,7 +674,7 @@
 .jp-intake {
   padding: 11px;
   border-radius: 8px;
-  background: #eef7ff;
+  background: var(--ph-info-bg);
 }
 .jp-intake h3 {
   margin-bottom: 9px;
@@ -683,7 +683,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #296852;
+  color: var(--ph-ink);
   font-size: 10px;
   margin-top: 7px;
 }
@@ -704,20 +704,20 @@
   color: white;
 }
 .jp-incomplete {
-  background: #fff1cc;
-  color: #a16a0b;
+  background: var(--ph-gold-soft);
+  color: var(--ph-gold-text);
 }
 .jp-milestone-pending {
-  background: #eef2f7;
-  color: #617692;
+  background: var(--ph-info-bg);
+  color: var(--ph-muted);
 }
 .jp-recommendation {
   padding: 11px;
   border-radius: 8px;
-  background: #fcf3ef;
+  background: var(--ph-danger-bg);
 }
 .jp-recommendation h3 {
-  color: #87491b;
+  color: var(--ph-gold-text);
   margin-bottom: 9px;
 }
 .jp-recommendation > div,
@@ -735,17 +735,17 @@
 .jp-recommendation p {
   font-size: 10px;
   line-height: 1.5;
-  color: #7b889e;
+  color: var(--ph-muted);
   margin-top: 3px;
 }
 .jp-coordinator {
   padding: 10px;
-  border: 1px solid #e5ebf2;
+  border: 1px solid var(--ph-line);
   border-radius: 8px;
 }
 .jp-coordinator span:not(.jp-avatar) {
   display: block;
-  color: #7c8da6;
+  color: var(--ph-muted);
   font-size: 10px;
   margin-bottom: 3px;
 }
@@ -766,7 +766,7 @@
   gap: 7px;
   flex: 1;
   min-width: 0;
-  border: 1px solid #9caac0;
+  border: 1px solid var(--ph-line);
   border-radius: 7px;
   padding: 11px 5px;
   font-size: 10px;
@@ -774,16 +774,16 @@
   text-align: center;
 }
 .jp-quick-actions a:hover {
-  background: #f4f7fa;
+  background: var(--ph-info-bg);
 }
 .jp-quick-actions .jp-primary {
   color: white;
-  background: linear-gradient(115deg, #bb8c21, #b18a27);
-  border-color: #ba9229;
+  background: linear-gradient(115deg, var(--ph-gold), var(--ph-gold));
+  border-color: var(--ph-gold-text);
   font-size: 11px;
 }
 .jp-quick-actions .jp-primary:hover {
-  background: #a67c21;
+  background: var(--ph-gold);
 }
 .jp-quick-empty {
   padding: 60px 24px;
@@ -800,8 +800,8 @@
   width: 66px;
   height: 66px;
   border-radius: 16px;
-  background: #f7f4ea;
-  color: #ab872f;
+  background: var(--ph-gold-soft);
+  color: var(--ph-gold-text);
   margin-bottom: 24px;
 }
 .jp-quick-empty h2 {
@@ -809,14 +809,14 @@
   font-weight: 600;
 }
 .jp-quick-empty p {
-  color: #6f819a;
+  color: var(--ph-muted);
   font-size: 12px;
   line-height: 1.7;
   margin: 12px 0 22px;
 }
 .jp-quick-empty > span:last-child {
   font-size: 10px;
-  color: #91a0b4;
+  color: var(--ph-subtle);
 }
 .jp-empty {
   min-height: 320px;
@@ -826,12 +826,12 @@
   justify-content: center;
   text-align: center;
   padding: 24px;
-  color: #7e8da2;
+  color: var(--ph-muted);
 }
 .jp-empty h2 {
   font-size: 14px;
   font-weight: 600;
-  color: #374d6c;
+  color: var(--ph-muted);
   margin-top: 15px;
 }
 .jp-empty p {
@@ -840,7 +840,7 @@
 }
 .jp-skeleton {
   display: block;
-  background: linear-gradient(90deg, var(--ph-line-soft), #f8fafc, var(--ph-line-soft));
+  background: linear-gradient(90deg, var(--ph-line-soft), var(--ph-info-bg), var(--ph-line-soft));
   background-size: 200% 100%;
   animation: jp-loading 1.5s infinite;
   border-radius: 7px;
@@ -877,7 +877,7 @@
 .jp-section-head p,
 .jp-detail-footnote {
   font-size: 11px;
-  color: #7e8ea4;
+  color: var(--ph-muted);
   line-height: 1.6;
   margin-top: 4px;
 }
@@ -895,7 +895,7 @@
 .jp-team-list small {
   display: block;
   font-size: 10px;
-  color: #7889a2;
+  color: var(--ph-muted);
   margin-top: 4px;
 }
 .jp-milestone,
@@ -917,39 +917,39 @@
 .jp-milestones p,
 .jp-milestones time {
   font-size: 11px;
-  color: #7b8ba3;
+  color: var(--ph-muted);
   margin-top: 3px;
   line-height: 1.5;
 }
 .jp-risk-note {
-  color: #ad3043;
+  color: var(--ph-danger);
   font-size: 11px;
   line-height: 1.5;
 }
 .jp-local-empty {
   font-size: 12px;
   line-height: 1.6;
-  color: #7b8ba3;
+  color: var(--ph-muted);
   padding: 20px 0;
 }
 .jp-text-link {
   font-size: 11px;
   font-weight: 600;
-  color: #a37920;
+  color: var(--ph-gold-text);
   padding: 5px 0;
 }
 .jp-activity-list li {
   display: flex;
   gap: 10px;
   padding: 12px 0;
-  border-top: 1px solid #edf1f6;
+  border-top: 1px solid var(--ph-line);
 }
 .jp-activity-dot {
   width: 7px;
   height: 7px;
   flex-shrink: 0;
   border-radius: 50%;
-  background: #b89237;
+  background: var(--ph-gold);
   margin-top: 5px;
 }
 .jp-activity-list p {
@@ -958,7 +958,7 @@
 }
 .jp-activity-list time {
   font-size: 10px;
-  color: #8997ad;
+  color: var(--ph-subtle);
   display: block;
   margin-top: 5px;
 }
@@ -968,7 +968,7 @@
 .jp-quick a:focus-visible,
 .jp-explorer select:focus-visible,
 .jp-search:focus-within {
-  outline: 2px solid #bd962f;
+  outline: 2px solid var(--ph-gold-text);
   outline-offset: 2px;
 }
 .jp-drawer-overlay {
@@ -1003,7 +1003,7 @@
 }
 .jp-drawer-overlay .jp-quick-actions {
   background: var(--ph-surface);
-  border-top: 1px solid #edf1f5;
+  border-top: 1px solid var(--ph-line);
   margin-top: 10px;
 }
 @keyframes jp-loading {
@@ -1157,12 +1157,12 @@
     display: block;
     width: 100%;
     padding: 14px;
-    border-bottom: 1px solid #e8edf3;
+    border-bottom: 1px solid var(--ph-line);
     text-align: left;
   }
   .jp-mobile-project:hover,
   .jp-mobile-project[aria-pressed='true'] {
-    background: #fcf8ed;
+    background: var(--ph-gold-soft);
   }
   .jp-mobile-project .jp-project strong {
     font-size: 13px;
@@ -1191,7 +1191,7 @@
     justify-content: space-between;
     gap: 8px;
     margin-top: 11px;
-    color: #7889a2;
+    color: var(--ph-muted);
     font-size: 11px;
   }
   .jp-pagination {
@@ -1277,18 +1277,18 @@
   display: flex;
   justify-content: space-between;
   font-size: 11px;
-  color: #7b8ba3;
+  color: var(--ph-muted);
   padding: 0 3px;
 }
 .jp-plan-line strong {
   font-weight: 500;
-  color: #304663;
+  color: var(--ph-ink);
 }
 .jp-compression {
   display: block;
   font-size: 10px;
   line-height: 1.4;
-  color: #ad3043;
+  color: var(--ph-danger);
   margin-top: 3px;
 }
 .jp-status {
@@ -1297,7 +1297,7 @@
   gap: 4px;
 }
 .jp-risk-indicator {
-  color: #dc1c36;
+  color: var(--ph-danger);
 }
 @media (min-width: 1200px) {
   .jp-quick-actions {
@@ -1320,7 +1320,7 @@
 .jp-activity-actor {
   display: block;
   font-size: 10px;
-  color: #71849e;
+  color: var(--ph-muted);
   margin-top: 3px;
 }
 .jp-header-badges {

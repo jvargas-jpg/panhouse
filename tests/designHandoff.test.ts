@@ -2,9 +2,10 @@ import {randomUUID} from 'node:crypto';
 import {beforeAll,afterAll,beforeEach,describe,it,expect,vi} from 'vitest';
 import {eq,sql} from 'drizzle-orm';
 import {db} from '../server/db/client.js';
-import {approvalRequests,users,bookCovers,correcciones,designContacts,designHandoffs,direccionesCreativas,disenos,disenoVersiones,externalIntegrations,fichaDisenoPropuestas,fichasTrazabilidad,projectDriveFolders,projectDriveWorkspaces,proyectos,workItems} from '../server/db/schema/index.js';
+import {approvalRequests,users,bookCovers,correcciones,designContacts,designHandoffs,direccionesCreativas,disenos,disenoVersiones,externalIntegrations,fichaCalidadFases,fichaDisenoPropuestas,fichasTrazabilidad,projectDriveFolders,projectDriveWorkspaces,proyectos,workItems} from '../server/db/schema/index.js';
 import {assignValidator,validationDetail,startValidation,uploadValidation,decideValidation,readValidationFile,listValidations} from '../server/helpers/validaciones.js';
-import {deliverDesignSlack} from '../server/helpers/designSlack.js';
+import {afterJourneyValidation} from '../server/helpers/designManuscript.js';
+import {deliverDesignSlack,validatorFeedbackSlackMessage} from '../server/helpers/designSlack.js';
 import {readEditorialPrivateFile} from '../server/helpers/editorialPrivateFiles.js';
 import {editorialPackageRequirements,projectWorkflowFacts} from '../server/helpers/finalPackage.js';
 import {crearProyectoDePrueba,crearUsuario} from './helpers/fixtures.js';
@@ -73,27 +74,31 @@ async function begin(){const f=await fixture();await f.prepare();const access=aw
 async function initialApproved(f:Awaited<ReturnType<typeof begin>>){for(const slot of ['cover','sample']){expect((await external(f.id,f.token,'POST','/entregas/'+slot,{requestKey:randomUUID(),file:pdf()})).statusCode).toBe(200);}const approvals=await db.select().from(approvalRequests);for(const r of approvals){const result=await f.decide(r.id,'approved');expect(result.statusCode,result.body).toBe(200);}}
 async function manuscriptStage(){const f=await begin();await initialApproved(f);expect((await external(f.id,f.token,'POST','/completar',{confirm:true})).statusCode).toBe(200);expect((await f.staff('POST','/continuar',{})).statusCode).toBe(200);expect((await f.staff('POST','/solicitar-validador',{})).statusCode).toBe(200);await assignValidator(f.id,f.validator.id,undefined,f.chief);return f;}
 describe('Diseño · Autor y Validador por etapas',()=>{
+ it.each([[0,'V0','V1'],[1,'V1','V2'],[2,'V2','V3'],[7,'V7','V8'],[9,'V9','V10']] as const)('el aviso de comentarios identifica V%s y pide la siguiente versión', (number,current,next)=>{
+  expect(validatorFeedbackSlackMessage(number)).toBe(`${current} subida por el Validador. Esperando a que apliques los comentarios.\nDescarga el archivo comentado, aplica los ajustes y entrega ${next} Tripa.`);
+ });
  it('continúa al aprobar ambos sin confirmación del diseñador y envía una sola bienvenida nueva por Slack',async()=>{
   const f=await begin();await initialApproved(f);expect((await f.staff('GET')).json().designerContinued).toBe(false);
   const welcome=await external(f.id,f.token,'GET');expect(welcome.json().stage).toBe('manuscript_welcome');expect(welcome.json().files.manuscript).toBeUndefined();
   expect((await f.staff('POST','/continuar',{})).statusCode).toBe(200);expect((await f.staff('POST','/continuar',{})).statusCode).toBe(200);expect((await f.staff('GET')).json().stage).toBe('validator_request');
-  vi.stubEnv('SLACK_BOT_TOKEN','test');const send=vi.fn(async(_destination:string,_message:string)=>{});try{await deliverDesignSlack(send);const invitations=send.mock.calls.filter((args:any)=>args[1].includes('Descarga la tripa'));expect(invitations).toHaveLength(1);expect(invitations[0]![1]).toContain('/externo/diseno?fase=tripa#');}finally{vi.unstubAllEnvs();}
+  vi.stubEnv('SLACK_BOT_TOKEN','test');const send=vi.fn(async(_destination:string,_message:string)=>{});try{await deliverDesignSlack(send);const invitations=send.mock.calls.filter((args:any)=>args[1].includes('preparar los comentarios V0'));expect(invitations).toHaveLength(1);expect(invitations[0]![1]).toContain('/externo/diseno?fase=tripa#');}finally{vi.unstubAllEnvs();}
  });
- it('muestra la guía al Validador asignado antes de V0 y revoca su acceso al reasignar',async()=>{
+ it('entrega la tripa de origen al Validador para preparar V0 y revoca acceso al reasignar',async()=>{
   const f=await begin();await initialApproved(f);await f.staff('POST','/continuar',{});await f.staff('POST','/solicitar-validador',{});
   expect(await listValidations(f.validator)).toHaveLength(0);await assignValidator(f.id,f.validator.id,undefined,f.chief);
-  const inbox=await listValidations(f.validator);expect(inbox).toHaveLength(1);expect(inbox[0]).toMatchObject({id:f.id,waitingForDesign:true,status:'Esperando archivos del diseñador'});
-  expect(await db.select().from(disenoVersiones)).toHaveLength(2);expect(await validationDetail(f.id,f.validator)).toMatchObject({waitingForDesign:true,started:false,materials:[],canApprove:false});await startValidation(f.id,f.validator);expect((await validationDetail(f.id,f.validator)).started).toBe(true);
-  const replacement=await crearUsuario('validador');await assignValidator(f.id,replacement.id,undefined,f.chief);expect(await listValidations(f.validator)).toHaveLength(0);await expect(validationDetail(f.id,f.validator)).rejects.toThrow('Validación no encontrada');await expect(startValidation(f.id,f.validator)).rejects.toThrow('Validación no encontrada');expect((await validationDetail(f.id,replacement)).started).toBe(false);
+  const inbox=await listValidations(f.validator);expect(inbox).toHaveLength(1);const reviewId=inbox[0]!.id;expect(reviewId).not.toBe(f.id);expect(inbox[0]).toMatchObject({version:'V0',status:'Esperando revisión del Validador'});
+  expect(await db.select().from(disenoVersiones)).toHaveLength(3);expect(await validationDetail(reviewId,f.validator)).toMatchObject({version:'V0',started:false,canApprove:false});expect((await validationDetail(reviewId,f.validator)).materials.some(m=>m.role==='current')).toBe(true);
+  await startValidation(reviewId,f.validator);expect((await validationDetail(reviewId,f.validator)).started).toBe(true);
+  const replacement=await crearUsuario('validador');await assignValidator(f.id,replacement.id,undefined,f.chief);expect(await listValidations(f.validator)).toHaveLength(0);await expect(validationDetail(reviewId,f.validator)).rejects.toThrow('Validación no encontrada');await expect(startValidation(reviewId,f.validator)).rejects.toThrow('Validación no encontrada');expect((await validationDetail(reviewId,replacement)).started).toBe(false);
   expect((await f.staff('GET')).json().validator.name).toBe(replacement.nombre);
  });
- it.each([false,true])('acepta V0 antes de asignar, con solicitud previa=%s, y Jefatura asigna la versión real',async(requestFirst)=>{
+ it.each([false,true])('el diseñador espera los comentarios V0 con solicitud de Validador previa=%s',async(requestFirst)=>{
   const f=await begin();await initialApproved(f);await external(f.id,f.token,'POST','/completar',{confirm:true});
   if(requestFirst){await f.staff('POST','/continuar',{});await f.staff('POST','/solicitar-validador',{});}
-  const sent=await external(f.id,f.token,'POST','/entregas/manuscript',{requestKey:randomUUID(),file:docx});expect(sent.statusCode,sent.body).toBe(200);expect(await listValidations(f.validator)).toHaveLength(0);
+  const sent=await external(f.id,f.token,'POST','/entregas/manuscript',{requestKey:randomUUID(),file:docx});expect(sent.statusCode,sent.body).toBe(409);expect(await listValidations(f.validator)).toHaveLength(0);
   if(!requestFirst){await f.staff('POST','/continuar',{});expect((await f.staff('POST','/solicitar-validador',{})).statusCode).toBe(200);}
-  const [row]=await db.select().from(designHandoffs),version=row!.journey!.manuscriptVersions![0]!;const requests=await listValidations(f.chief,f.p.id);expect(requests.filter(i=>i.requested)).toHaveLength(1);expect(requests[0]!.id).toBe(version.validationId);
-  await assignValidator(f.id,f.validator.id,undefined,f.chief);expect((await listValidations(f.validator))[0]!.id).toBe(version.validationId);const d=await validationDetail(version.validationId,f.validator);expect(d).toMatchObject({version:'V0',designJourney:true,started:false});await startValidation(version.validationId,f.validator);expect((await validationDetail(version.validationId,f.validator)).started).toBe(true);expect((await external(f.id,f.token,'GET')).json().validator.status).toBe('Validador revisando');
+  const [row]=await db.select().from(designHandoffs),version=row!.journey!.manuscriptVersions![0]!;expect(version.number).toBe(0);expect(version.file.driveFileId).toBe(row!.sources.manuscript!.driveFileId);
+  await assignValidator(f.id,f.validator.id,undefined,f.chief);expect((await listValidations(f.validator))[0]!.id).toBe(version.validationId);await startValidation(version.validationId,f.validator);expect((await external(f.id,f.token,'GET')).json().validator.status).toBe('Validador revisando');
  });
  it('elige diseñador antes de subir, envía una invitación por Slack y confirma el inicio sin duplicar avisos',async()=>{
   const f=await fixture();expect((await f.staff('POST','/archivos/sample',{requestKey:randomUUID(),file:pdf()})).statusCode).toBe(409);expect((await f.staff('GET')).json().designerId).toBeUndefined();
@@ -137,24 +142,69 @@ describe('Diseño · Autor y Validador por etapas',()=>{
   const rows=await db.select().from(approvalRequests);const newest=rows.find(a=>a.previousId===r!.id)!;expect(newest).toBeTruthy();expect((await f.decide(r!.id,'approved')).statusCode).toBe(409);expect((await f.decide(newest.id,'approved')).statusCode).toBe(200);expect(storage.uploadFile.mock.calls.length).toBe(count);
   const view=(await external(f.id,f.token,'GET')).json();expect(view.reviews.cover.number).toBe(1);expect(view.reviews.cover.status).toBe('approved');expect(view.history).toHaveLength(2);expect(view.files.manuscript).toBeUndefined();
  });
- it('usa el mismo enlace, solicita a Jefatura, habilita tripa al asignar y recorre feedback V0/V1 con Validador',async()=>{
-  const f=await manuscriptStage();expect((await f.issue()).token).toBe(f.token);const view=await external(f.id,f.token,'GET');expect(view.json().stage).toBe('manuscript');expect(view.json().validator.name).toBe(f.validator.nombre);expect(Object.keys(view.json().files)).toHaveLength(5);
-  expect((await listValidations(f.chief,f.p.id)).some(v=>v.id===f.id&&v.assigned)).toBe(true);
-  const body={requestKey:randomUUID(),file:docx};storage.uploadFile.mockRejectedValueOnce(new DriveIntegrationError('GOOGLE_UNAVAILABLE',503));expect((await external(f.id,f.token,'POST','/entregas/manuscript',body)).statusCode).toBe(503);expect((await db.select().from(designHandoffs))[0]!.journey?.manuscriptVersions).toBeUndefined();
-  const initialCount=storage.uploadFile.mock.calls.length;const uploaded=await external(f.id,f.token,'POST','/entregas/manuscript',body);expect(uploaded.statusCode,uploaded.body).toBe(200);expect(storage.uploadFile.mock.calls.length).toBe(initialCount+3);expect((await external(f.id,f.token,'POST','/entregas/manuscript',body)).statusCode).toBe(200);expect(storage.uploadFile.mock.calls.length).toBe(initialCount+3);
-  let [row]=await db.select().from(designHandoffs);let latest=row!.journey!.manuscriptVersions!.at(-1)!;let detail=await validationDetail(latest.validationId,f.validator);expect(detail.version).toBe('V0');expect(detail.canApprove).toBe(true);
-  const gate=editorialPackageRequirements(await projectWorkflowFacts(f.p.id));expect(gate.requirements.find(r=>r.id==='cover')?.satisfied).toBe(true);const [cover]=await db.select().from(disenoVersiones).where(eq(disenoVersiones.disenoId,row!.coverDesignId!));expect(cover!.aprobadaInternaEn).toBeNull();expect(cover!.revisionCreativaId).toBeNull();
-  await expect(validationDetail(latest.validationId,await crearUsuario('validador'))).rejects.toThrow('Validación no encontrada');
-  expect((await external(f.id,f.token,'POST','/entregas/manuscript',{requestKey:randomUUID(),file:pdf()})).statusCode).toBe(409);
+ it('recorre V0 del Validador, correcciones, Autor, Revisión Final y solicitud de paquete ZIP',async()=>{
+  const f=await manuscriptStage();expect((await f.issue()).token).toBe(f.token);
+  const getLatest=async()=>{const [row]=await db.select().from(designHandoffs);return row!.journey!.manuscriptVersions!.at(-1)!;};
+  const comment=async(name:string)=>{const latest=await getLatest(),d=await validationDetail(latest.validationId,f.validator);await uploadValidation(latest.validationId,{key:randomUUID(),...pdf(name)},f.validator,drive);const decision={result:'comentarios' as const,key:randomUUID(),assignmentId:d.assignmentId};await decideValidation(latest.validationId,decision,f.validator);await decideValidation(latest.validationId,decision,f.validator);return latest;};
+  const approve=async()=>{const latest=await getLatest(),d=await validationDetail(latest.validationId,f.validator);expect(d.canApprove).toBe(true);const decision={result:'todos_aplicados' as const,key:randomUUID(),assignmentId:d.assignmentId};await decideValidation(latest.validationId,decision,f.validator);await decideValidation(latest.validationId,decision,f.validator);return latest;};
+  const deliver=async()=>{const body={requestKey:randomUUID(),file:docx};const r=await external(f.id,f.token,'POST','/entregas/manuscript',body);expect(r.statusCode,r.body).toBe(200);expect((await external(f.id,f.token,'POST','/entregas/manuscript',body)).statusCode).toBe(200);};
+  const requestPackage=()=>f.staff('POST','/solicitar-paquete-final',{});
+  const specialistCookie='panhouse_sid='+await createSession(f.specialist.id);
+  const guide=async()=>{const r=await app.inject({method:'GET',url:'/api/proyectos/'+f.p.id+'/command-center',headers:{cookie:specialistCookie}});expect(r.statusCode,r.body).toBe(200);return r.json().guide;};
+  expect((await requestPackage()).statusCode).toBe(409);
   const [ws]=await db.select().from(projectDriveWorkspaces).where(eq(projectDriveWorkspaces.projectId,f.p.id));for(const key of ['QUALITY_COMMENTS','DESIGN_REVIEW_VERSIONS'])await db.insert(projectDriveFolders).values({workspaceId:ws!.id,key,driveFolderId:key,displayName:key,templatePath:key,status:'READY'});
-  const exact=await readValidationFile(latest.validationId,f.validator,'current',drive);expect(exact.mimeType).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');expect(exact.content.toString()).toContain('Word');
-  await uploadValidation(latest.validationId,{key:randomUUID(),...pdf('feedback.pdf')},f.validator,drive);expect(storage.uploadFile).toHaveBeenCalledWith(expect.objectContaining({parentFolderId:'QUALITY_COMMENTS'}));
-  await decideValidation(latest.validationId,{result:'comentarios',key:randomUUID(),assignmentId:detail.assignmentId,observations:'Ajustar índices'},f.validator);
-  expect((await external(f.id,f.token,'GET')).json().manuscript.status).toBe('changes_requested');expect((await external(f.id,f.token,'GET','/comentarios/manuscript')).statusCode).toBe(200);
-  expect((await external(f.id,f.token,'POST','/entregas/manuscript',{requestKey:randomUUID(),file:pdf('corregido.pdf')})).statusCode).toBe(200);
-  [row]=await db.select().from(designHandoffs);latest=row!.journey!.manuscriptVersions!.at(-1)!;expect(latest.number).toBe(1);detail=await validationDetail(latest.validationId,f.validator);expect(detail.version).toBe('V1');
-  const key=randomUUID();await decideValidation(latest.validationId,{result:'todos_aplicados',key,assignmentId:detail.assignmentId},f.validator);await decideValidation(latest.validationId,{result:'todos_aplicados',key,assignmentId:detail.assignmentId},f.validator);
-  const completed=await external(f.id,f.token,'GET');expect(completed.json().stage).toBe('complete');expect(completed.json().completedAt).toBeTruthy();expect((await external(f.id,f.token,'POST','/entregas/manuscript',{requestKey:randomUUID(),file:pdf()})).statusCode).toBe(409);
+  let latest=await getLatest(),d=await validationDetail(latest.validationId,f.validator);expect(d.version).toBe('V0');expect(d.canApprove).toBe(false);
+  await expect(decideValidation(latest.validationId,{result:'todos_aplicados',key:randomUUID(),assignmentId:d.assignmentId},f.validator)).rejects.toThrow('Disponible al revisar una versión posterior');
+  const exact=await readValidationFile(latest.validationId,f.validator,'current',drive);expect(exact.mimeType).toBe('application/pdf');expect(exact.content.toString()).toContain('PDF');
+  expect((await external(f.id,f.token,'POST','/entregas/manuscript',{requestKey:randomUUID(),file:docx})).statusCode).toBe(409);
+  await comment('V0-comentada.pdf');expect(await validationDetail(latest.validationId,f.validator)).toMatchObject({waitingForDesign:true,expectedVersion:'V1'});expect((await external(f.id,f.token,'GET','/comentarios/manuscript')).statusCode).toBe(200);
+  await deliver();await comment('V1-comentada.pdf');await deliver();await approve();
+  let view=(await external(f.id,f.token,'GET')).json();expect(view.stage).toBe('manuscript_author');expect(view.completedAt).toBeNull();expect((await requestPackage()).statusCode).toBe(409);
+  let route=await guide();expect(route.paths.some((p:any)=>['calidad','aprobacion_autor'].includes(p.id))).toBe(false);expect(route.paths.find((p:any)=>p.id==='diseno')).toMatchObject({waitingFor:'Autor',canContinue:false,currentStep:'Tripa en aprobación del Autor'});
+  let authorReview=(await db.select().from(approvalRequests)).find(r=>r.designReview?.slot==='manuscript'&&r.status==='pending')!;expect(authorReview).toBeTruthy();
+  expect((await f.decide(authorReview.id,'changes_requested','Sin archivo')).statusCode).toBe(400);
+  const rejection=await f.decide(authorReview.id,'changes_requested',undefined,pdf('anotaciones-autor.pdf'));expect(rejection.statusCode,rejection.body).toBe(200);
+  view=(await external(f.id,f.token,'GET')).json();expect(view.stage).toBe('author_feedback');expect(view.tracking.designer).toContain('Esperando comentarios');expect(view.authorReview.hasFeedbackFile).toBe(false);
+  expect((await external(f.id,f.token,'GET','/comentarios/manuscript')).statusCode).toBe(404);expect((await external(f.id,f.token,'POST','/entregas/manuscript',{requestKey:randomUUID(),file:docx})).statusCode).toBe(409);
+  const returned=await getLatest(),returnedDetail=await validationDetail(returned.validationId,f.validator);expect(returnedDetail).toHaveProperty('authorFeedback');expect(returnedDetail.canApprove).toBe(false);expect(returnedDetail.materials.some(m=>m.role==='author_comments')).toBe(true);
+  expect((await readValidationFile(returned.validationId,f.validator,'author_comments',drive)).content.toString()).toContain('anotaciones-autor');await expect(readValidationFile(returned.validationId,await crearUsuario('validador'),'author_comments',drive)).rejects.toThrow('Validación no encontrada');
+  await expect(decideValidation(returned.validationId,{result:'todos_aplicados',key:randomUUID(),assignmentId:returnedDetail.assignmentId},f.validator)).rejects.toThrow('Disponible al revisar una versión posterior');
+  route=await guide();expect(route.paths.find((p:any)=>p.id==='diseno')).toMatchObject({waitingFor:'Validador',currentStep:'Validador revisando comentarios del Autor'});
+  await comment('V2-autor-para-diseno.pdf');expect((await external(f.id,f.token,'GET','/comentarios/manuscript')).rawPayload.toString()).toContain('V2-autor-para-diseno');
+  route=await guide();expect(route.paths.find((p:any)=>p.id==='diseno').waitingFor).toBe('Diseñador externo');
+  await deliver();latest=await approve();authorReview=(await db.select().from(approvalRequests)).find(r=>r.designReview?.slot==='manuscript'&&r.status==='pending')!;expect(authorReview.previousId).toBeTruthy();
+  const accepted=await f.decide(authorReview.id,'approved');expect(accepted.statusCode,accepted.body).toBe(200);
+  view=(await external(f.id,f.token,'GET')).json();expect(view.stage).toBe('final_review');d=await validationDetail((await getLatest()).validationId,f.validator);expect(d.phaseNumber).toBe(3);expect(d.version).toBe('V3');expect(d.canApprove).toBe(false);expect((await requestPackage()).statusCode).toBe(409);
+  await comment('final-V3-comentada.pdf');await deliver();d=await validationDetail((await getLatest()).validationId,f.validator);expect(d.phaseNumber).toBe(3);expect(d.canApprove).toBe(true);
+  await comment('final-V4-faltantes.pdf');await deliver();latest=await approve();expect(latest.number).toBe(5);
+  view=(await external(f.id,f.token,'GET')).json();expect(view.stage).toBe('package_ready');expect(view.finalReview.approved).toBe(true);expect(view.completedAt).toBeNull();
+  expect(view.finalPackage.approvedFiles.map((x:any)=>x.name)).toEqual(['V0 Cubierta extendida.pdf','V5 Tripa.docx']);
+  const gate=editorialPackageRequirements(await projectWorkflowFacts(f.p.id));expect(gate.requirements.find(r=>r.id==='author')?.satisfied).toBe(true);expect(gate.requirements.find(r=>r.id==='final-review')?.satisfied).toBe(true);
+  expect(gate.requirements.find(r=>r.id==='designer-package')?.satisfied).toBe(false);
+  route=await guide();expect(route.finalPackage).toMatchObject({canPrepare:false,prepared:false,canRelease:false});
+  const premature=await app.inject({method:'PATCH',url:'/api/fichas-trazabilidad/'+f.p.id+'/documental/diseno',headers:{cookie:specialistCookie},payload:{datos:{paqueteFinalCargado:true}}});expect(premature.statusCode).toBe(409);expect(premature.body).toContain('Paquete final ZIP recibido del diseñador');
+  const zip={requestKey:randomUUID(),file:{name:'libro.zip',contentBase64:Buffer.from('PK\x03\x04package').toString('base64')}};
+  expect((await external(f.id,f.token,'POST','/paquete-final',zip)).statusCode).toBe(409);
+  expect((await f.staff('POST','/solicitar-paquete-final',{},f.otherCookie)).statusCode).toBe(403);expect((await requestPackage()).statusCode).toBe(200);expect((await requestPackage()).statusCode).toBe(200);
+  expect((await external(f.id,f.token,'GET')).json().stage).toBe('final_package');
+  route=await guide();expect(route.finalPackage.canPrepare).toBe(false);expect(route.paths.find((p:any)=>p.id==='diseno')).toMatchObject({waitingFor:'Diseñador externo',currentStep:'En espera del diseñador · paquete final'});
+  vi.stubEnv('SLACK_BOT_TOKEN','test');const send=vi.fn(async(_destination:string,_message:string)=>{});try{await deliverDesignSlack(send);await deliverDesignSlack(send);const feedback=send.mock.calls.filter(([,m])=>m.includes('subida por el Validador'));expect(feedback).toHaveLength(5);expect(feedback.map(([,m])=>m)).toEqual([0,1,2,3,4].map(n=>expect.stringContaining(validatorFeedbackSlackMessage(n))));const packages=send.mock.calls.filter(([,m])=>m.includes('Por medio del presente'));expect(packages).toHaveLength(1);expect(packages[0]![1]).toContain('V5 Tripa.docx');expect(packages[0]![1]).toContain('/externo/diseno?fase=tripa#');}finally{vi.unstubAllEnvs();}
+  expect((await external(f.id,'0'.repeat(64),'POST','/paquete-final',zip)).statusCode).toBe(404);expect((await external(f.id,f.token,'POST','/paquete-final',{...zip,file:pdf()})).statusCode).toBe(400);
+  expect((await external(f.id,f.token,'POST','/paquete-final',zip)).statusCode).toBe(200);expect((await external(f.id,f.token,'POST','/paquete-final',zip)).statusCode).toBe(200);view=(await external(f.id,f.token,'GET')).json();expect(view.stage).toBe('package_received');expect(view.finalPackage.received).toBe(true);expect(view.completedAt).toBeTruthy();
+  expect(editorialPackageRequirements(await projectWorkflowFacts(f.p.id)).requirements.find(r=>r.id==='designer-package')?.satisfied).toBe(true);
+ });
+ it('recupera una aprobación de Validador anterior sin duplicar el envío automático al Autor',async()=>{
+  const f=await manuscriptStage(),[ws]=await db.select().from(projectDriveWorkspaces).where(eq(projectDriveWorkspaces.projectId,f.p.id));
+  for(const key of ['QUALITY_COMMENTS','DESIGN_REVIEW_VERSIONS'])await db.insert(projectDriveFolders).values({workspaceId:ws!.id,key,driveFolderId:key,displayName:key,templatePath:key,status:'READY'});
+  let [row]=await db.select().from(designHandoffs),latest=row!.journey!.manuscriptVersions!.at(-1)!,detail=await validationDetail(latest.validationId,f.validator);
+  await uploadValidation(latest.validationId,{key:randomUUID(),...pdf('V0-comentada.pdf')},f.validator,drive);await decideValidation(latest.validationId,{result:'comentarios',key:randomUUID(),assignmentId:detail.assignmentId},f.validator);
+  expect((await external(f.id,f.token,'POST','/entregas/manuscript',{requestKey:randomUUID(),file:docx})).statusCode).toBe(200);
+  [row]=await db.select().from(designHandoffs);latest=row!.journey!.manuscriptVersions!.at(-1)!;
+  const now=new Date();await db.update(fichaCalidadFases).set({aprobado:true,revisadoEn:now,decisionKey:randomUUID()}).where(eq(fichaCalidadFases.id,latest.validationId));await db.update(designHandoffs).set({completedAt:now}).where(eq(designHandoffs.id,f.id));
+  for(let n=0;n<2;n++)await db.transaction(async tx=>{await tx.select().from(proyectos).where(eq(proyectos.id,f.p.id)).for('update');await afterJourneyValidation(tx,row!.layoutDesignId!,latest.validationId);});
+  const requests=(await db.select().from(approvalRequests)).filter(r=>r.designReview?.slot==='manuscript');expect(requests).toHaveLength(1);expect(requests[0]!.status).toBe('pending');
+  const [v]=await db.select().from(disenoVersiones).where(eq(disenoVersiones.id,latest.versionId));expect(v!.enviadaAutorEn?.toISOString()).toBe(requests[0]!.requestedAt.toISOString());
+  expect((await external(f.id,f.token,'GET')).json()).toMatchObject({stage:'manuscript_author',completedAt:null,tracking:{author:'Revisando tripa para aprobación',designer:'Esperando aprobación del Autor'}});
  });
  it('conserva avisos sin configuración de Slack y reintenta fallos sin perderlos',async()=>{
   const f=await manuscriptStage();await f.staff('POST','/slack',{destination:'U1234567890'});const send=vi.fn().mockRejectedValueOnce(Error('outage')).mockResolvedValue(undefined);vi.stubEnv('SLACK_BOT_TOKEN','test-token');

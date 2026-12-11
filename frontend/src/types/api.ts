@@ -100,6 +100,7 @@ export type AsesoriaResponsableImpresion = 'Barbara Carballo' | 'Impresiones Pan
 export type AsesoriaResponsableDistribucion = 'Paola Morales' | 'Distribución PanHouse';
 
 export interface Usuario {
+  avatarUrl?: string | null;
   id: string;
   email: string;
   nombre: string;
@@ -828,6 +829,7 @@ export interface Pago {
 // rolDestino === el rol de la sesión, así que lo que llega acá siempre
 // es "mío".
 export interface Notificacion {
+  proyecto?: { codigo: string; titulo: string | null; autores: string } | null;
   targetPath?: string | null;
   editorialRequestId?: string | null;
   decisionId?: string | null;

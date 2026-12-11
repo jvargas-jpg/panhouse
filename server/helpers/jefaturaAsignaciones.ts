@@ -28,12 +28,14 @@ function conRecomendacion(
   // en el ranking y su carga proyectada no suma el proyecto por segunda vez.
   const recomendacion = recomendarEspecialista(
     equipo.filter((c) => c.id !== p.especialista?.id),
+    p.servicio,
   );
   if (p.especialista && recomendacion) {
     recomendacion.razones[0] = recomendacion.razones[0]!.replace(
       'mínima del equipo',
       'mínima entre alternativas',
     );
+    recomendacion.razones[0] = recomendacion.razones[0]!.replace('mínimo del equipo', 'mínimo entre alternativas');
   }
   return {
     ...p,
@@ -164,7 +166,7 @@ export async function compararAsignacionJefatura(
       comercial: comercial ? 'Completo' : 'Pendiente',
       rrpp: datos.p.notificadoJefatura ? rrpp ? 'Completo' : 'LEGACY / DATO INCOMPLETO' : !datos.p.notificadoRrpp ? 'Aún no habilitado' : rrpp ? 'Listo para Jefatura' : 'En diagnóstico',
     },
-    candidatos: ordenarCandidatos(snapshot.teamCapacity).map((c) => {
+    candidatos: ordenarCandidatos(snapshot.teamCapacity, proyecto.servicio).map((c) => {
       const esActual = c.id === proyecto.especialista?.id;
       const impactoCarga = esActual ? 0 : proyecto.impactoCarga;
       const recomendado = proyecto.recomendacion?.especialistaId === c.id;
@@ -176,6 +178,6 @@ export async function compararAsignacionJefatura(
         recomendado,
         razones: recomendado ? proyecto.recomendacion!.razones : [],
       };
-    }),
+    }).sort((a,b) => Number(b.recomendado)-Number(a.recomendado)),
   };
 }

@@ -99,9 +99,17 @@ export function editorialPackageRequirements(f: WorkflowFacts): { requirements: 
     requirements.push(guided?requirement('cover','Cubierta extendida vigente aprobada por el Autor y archivada en Diseño',cover?.aprobadaAutorEn&&!cover.feedbackEn&&review?.versionId===cover.id&&review.status==='approved'&&guided.journey?.approvedFiles?.cover,'approval_requests / design_handoffs'):requirement('cover', 'Cubierta vigente aprobada por Creativa, Validador y Autor', cover?.aprobadaInternaEn && cover.aprobadaAutorEn && !cover.feedbackEn && f.creative.some(c => c.id === cover.revisionCreativaId && c.resultadoFinal === 'aprobado'), 'diseno_versiones / direcciones_creativas'));
   }
   if (applies('calidad', 'QUALITY_COMMENTS')) {
-    requirements.push(requirement('author', 'Autor aprobó la versión vigente', latest.length && latest.every(v => !!v.aprobadaAutorEn && !v.feedbackEn), 'diseno_versiones.aprobadaAutorEn')); 
+    const authorApproved=latest.length&&latest.every(v=>{
+      const j=f.designHandoffs.find(h=>h.layoutDesignId===v.disenoId)?.journey,review=j?.reviews.manuscript?.at(-1);
+      // Final corrections retain the recorded author approval of their source
+      // version; they do not fabricate a second author decision on a later file.
+      return j?.finalReviewStartedAt?!!j.authorApprovedVersionId&&review?.status==='approved'&&review.versionId===j.authorApprovedVersionId&&!v.feedbackEn:!!v.aprobadaAutorEn&&!v.feedbackEn;
+    });
+    requirements.push(requirement('author','Aprobación del Autor antes de la Revisión Final',authorApproved,'approval_requests / design_handoffs / diseno_versiones'));
     requirements.push(requirement('final-review', 'Revisión Final aprobada sobre la versión vigente', latest.length && latest.every(v => f.quality.some(q => q.id === v.calidadFaseId && q.numeroFase >= 3 && q.aprobado === true && q.revisadoEn)), 'ficha_calidad_fases / versión vigente')); 
   }
+  const guidedDesign=f.designHandoffs.find(h=>h.journey);
+  if(guidedDesign)requirements.push(requirement('designer-package','Paquete final ZIP recibido del diseñador',guidedDesign.journey?.finalPackageRequestedAt&&guidedDesign.journey.finalPackage?.driveFileId&&guidedDesign.journey.finalPackage.revisionId,'design_handoffs.journey.finalPackage'));
   // Unknown configured editorial phases fail closed unless their own linked work proves completion.
   const known = new Set(['proyecto','ingreso','intake_rrpp','asignacion_especialista','preparacion_inicial','edicion','correccion','direccion_creativa','diseno','calidad','digital','soporte_digital','lanzamiento','impresion','distribucion']);
   for (const config of f.configuration.filter(c => !known.has(c.code))) {
@@ -117,7 +125,7 @@ export async function finalPackageGate(id: string, client: typeof db | Tx = db, 
   const { requirements, configurationSource } = editorialPackageRequirements(f);
   const financial = knownFinancial ?? await getProjectFinancialStatus(id, client);
   const canPrepare = requirements.every(r => r.satisfied);
-  const prepared = f.documents.paqueteFinalCargado === true;
+  const prepared = f.documents.paqueteFinalCargado === true && requirements.every(r=>r.id!=='designer-package'||r.satisfied);
   return { requirements, configurationSource, canPrepare, prepared, financialSatisfied: financial?.gateSatisfied === true,
     canRelease: canPrepare && prepared && financial?.gateSatisfied === true,
     financialMessage: financial?.gateSatisfied ? 'Liberación administrativa habilitada' : 'No hay solvencia administrativa confirmada. Solicita revisión a Comercial, responsable actual de la aprobación; Cobranzas verifica los pagos.' };

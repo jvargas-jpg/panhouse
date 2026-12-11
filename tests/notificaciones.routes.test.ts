@@ -2,7 +2,9 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { registrarYLoguear } from './helpers/auth.js';
 import { limpiarBaseDeDatos } from './helpers/db.js';
-import { crearNotificacionDePrueba, crearProyectoDePrueba, crearUsuario } from './helpers/fixtures.js';
+import { crearAutor, crearNotificacionDePrueba, crearProyectoDePrueba, crearUsuario } from './helpers/fixtures.js';
+import { db } from '../server/db/client.js';
+import { proyectosAutores } from '../server/db/schema/index.js';
 import { crearAppDePrueba } from './helpers/testApp.js';
 
 describe('rutas de notificaciones', () => {
@@ -11,6 +13,25 @@ describe('rutas de notificaciones', () => {
   });
 
   describe('GET /api/notificaciones', () => {
+    it('incluye el proyecto y sus coautores sin duplicar avisos ni ampliar destinatarios', async () => {
+      const app = crearAppDePrueba(); await app.ready();
+      try {
+        const project = await crearProyectoDePrueba();
+        const coauthor = await crearAutor();
+        await db.insert(proyectosAutores).values({ proyectoId: project.id, autorId: coauthor.id });
+        await crearNotificacionDePrueba({ proyectoId: project.id, rolDestino: 'comercial', mensaje: 'Se actualizó el contrato.' });
+        const other = await crearUsuario('comercial');
+        await crearNotificacionDePrueba({ proyectoId: project.id, rolDestino: 'comercial', usuarioDestinoId: other.id, mensaje: 'Solo para otra persona' });
+        const cookie = await registrarYLoguear(app, 'comercial');
+        const response = await request(app.server).get('/api/notificaciones').set('Cookie', cookie);
+        expect(response.status).toBe(200);
+        expect(response.body.notificaciones).toHaveLength(1);
+        expect(response.body.notificaciones[0].proyecto).toMatchObject({ codigo: project.codigo, titulo: project.titulo });
+        expect(response.body.notificaciones[0].proyecto.autores).toContain(coauthor.nombre);
+        expect(response.body.notificaciones[0].proyecto.autores.split(', ')).toHaveLength(2);
+      } finally { await app.close(); }
+    });
+
     it('devuelve solo las notificaciones cuyo rolDestino coincide con el rol de la sesión', async () => {
       const app = crearAppDePrueba();
       await app.ready();

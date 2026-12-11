@@ -29,7 +29,7 @@ import { fetchDecision, responderInfoDecision } from '../jefatura/decisionesApi'
 import { ChapterProgress, ProjectProgress, progressFor } from './ProjectProgress';
 import { ProjectProcessMap } from './ProjectProcessMap';
 import { StageTiming, ProjectPlanningSummary } from './ProjectPlanning';
-import { projectEntryPath } from './projectGuideNavigation';
+import { canonicalGuideProcess, projectEntryPath } from './projectGuideNavigation';
 import { ProjectBookCover } from './ProjectBookCover';
 import {EditorialTrackingPanel} from './EditorialTrackingPanel';
 import {DesignHandoffPanel} from './DesignHandoffPanel';
@@ -396,14 +396,16 @@ export function ProjectGuide({ id, data }: { id: string; data: ProjectCommandCen
  // que alcance a ver el botón Continuar.
  const [autoEntry,setAutoEntry] = useState(() => projectEntryPath(guide,data.preparacion));
  const requestedProcess=params.get('proceso');
- const selected = params.get('procesos')==='1' ? null : (requestedProcess==='registrar_cronogramas'?'organizar_documentos':requestedProcess) ?? autoEntry;
+ const canonicalProcess=canonicalGuideProcess(guide,requestedProcess);
+ useEffect(()=>{if(requestedProcess&&canonicalProcess&&requestedProcess!==canonicalProcess)setParams(old=>{const next=new URLSearchParams(old);next.set('proceso',canonicalProcess);return next;},{replace:true});},[requestedProcess,canonicalProcess,setParams]);
+ const selected = params.get('procesos')==='1' ? null : canonicalProcess ?? autoEntry;
  const path=guide.paths.find(p=>p.id===selected);
  const select = (id?: string) => setParams(old=>{const p=new URLSearchParams(old);p.delete('modo');if(id){p.set('proceso',id);p.delete('procesos');}else{p.delete('proceso');p.set('procesos','1');}return p;});
  const resume = () => { setAutoEntry(projectEntryPath(guide,data.preparacion)); setParams(old=>{const p=new URLSearchParams(old);p.delete('modo');p.delete('proceso');p.delete('procesos');return p;}); };
  const main=guide.paths.find(p=>p.id===guide.currentPath);
  const current=path??main;
  const clock=guide.planning?.activities.find(a=>a.id===current?.timingActivityId)??null;
- const finalPackage=<details className="pg-final-disclosure" open={guide.finalPackage.canPrepare || guide.finalPackage.prepared}><summary>Paquete Final · {guide.finalPackage.prepared?'Preparado':guide.finalPackage.canPrepare?'Disponible':'Ver requisitos pendientes'}</summary><FinalPackage id={id} data={data}/></details>;
+ const finalPackage=path?.designHandoff?null:<details className="pg-final-disclosure" open={guide.finalPackage.canPrepare || guide.finalPackage.prepared}><summary>Paquete Final · {guide.finalPackage.prepared?'Preparado':guide.finalPackage.canPrepare?'Disponible':'Ver requisitos pendientes'}</summary><FinalPackage id={id} data={data}/></details>;
  return <main className="project-guide">{guide.planning&&<ProjectPlanningSummary planning={guide.planning}/>}<section className="pg-position"><p className="pg-eyebrow">{path?'Etapa seleccionada':'Estás aquí · Línea principal de producción'}</p><h2>{current?.label??guide.position}</h2>{guide.planning&&<StageTiming activity={clock}/>}<button className="pg-secondary" onClick={()=>select()}>{path?'Cambiar de proceso':'Elegir un proceso'}</button></section>
     {path && <PathDetail key={path.id} id={id} data={data} path={path} onSelect={select} onContinue={resume}/>}
   {!path&&guide.mode==='supervise'&&guide.supervisionActions?.length>0&&<section className="oh-section"><h2>Intervenciones en este proyecto</h2>{guide.supervisionActions.map(a=><article className="oh-item" key={a.id}><h3>{a.label}</h3><Link className="pg-primary" to={a.href}>Atender →</Link></article>)}</section>}

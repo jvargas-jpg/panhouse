@@ -1,43 +1,51 @@
-/* PanHouse UI Canon: values measured from the approved Comercial interface. */
+/* PanHouse dark palette: charcoal surfaces, warm white type and brand gold. */
 :root {
+  color-scheme: dark;
   --ph-font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --ph-navy: #111827;
+  --ph-navy: #0b0c0e;
   --ph-gold-rgb: 238 186 42;
-  --ph-tinta-rgb: 27 27 27;
-  --ph-bg-rgb: 248 249 250;
+  --ph-tinta-rgb: 242 240 234;
+  --ph-bg-rgb: 16 17 20;
+  --ph-surface-rgb: 24 26 30;
   --ph-gold: rgb(var(--ph-gold-rgb));
-  --ph-gold-hover: #dfab20;
-  --ph-gold-soft: #fdf8e9;
-  --ph-gold-text: #785611;
-  --ph-bg: #f8f9fa;
-  --ph-surface: #ffffff;
-  --ph-ink: #111827;
-  --ph-muted: #6b7280;
-  --ph-subtle: #9ca3af;
-  --ph-line: #e5e7eb;
-  --ph-line-soft: #f3f4f6;
-  --ph-success: #166534;
-  --ph-success-bg: #f0fdf4;
-  --ph-warning: #92400e;
-  --ph-warning-bg: #fffbeb;
-  --ph-danger: #b91c1c;
-  --ph-danger-bg: #fef2f2;
-  --ph-info: #1d4ed8;
-  --ph-info-bg: #eff6ff;
-  --ph-neutral: #4b5563;
-  --ph-neutral-bg: #f3f4f6;
+  --ph-gold-hover: #f6cc55;
+  --ph-gold-soft: #2c2516;
+  --ph-gold-text: #eec65c;
+  --ph-on-accent: #17130a;
+  --ph-bg: rgb(var(--ph-bg-rgb));
+  --ph-surface: rgb(var(--ph-surface-rgb));
+  --ph-surface-raised: #22252a;
+  --ph-ink: rgb(var(--ph-tinta-rgb));
+  --ph-muted: #b0b2b9;
+  --ph-subtle: #9498a2;
+  --ph-line: #3a3d44;
+  --ph-line-soft: #2c2f35;
+  --ph-success: #8ed6b0;
+  --ph-success-bg: #142b22;
+  --ph-warning: #f0c76b;
+  --ph-warning-bg: #302613;
+  --ph-danger: #f59b9b;
+  --ph-danger-bg: #321c21;
+  --ph-info: #9dbff7;
+  --ph-info-bg: #1b283e;
+  --ph-neutral: #c0c3ca;
+  --ph-neutral-bg: var(--ph-surface-raised);
   --ph-radius: 12px;
   --ph-control-radius: 8px;
   --ph-control-height: 40px;
-  --ph-shadow: 0 1px 2px rgb(0 0 0 / 5%);
-  --ph-overlay: rgb(17 24 39 / 40%);
+  --ph-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+  --ph-overlay: rgb(0 0 0 / 72%);
   --ph-sidebar-width: 256px;
   --ph-page-title: 24px;
   --ph-section-title: 16px;
   --ph-page-gap: 24px;
 }
 
-body { font-family: var(--ph-font); }
+body { font-family: var(--ph-font); background: var(--ph-bg); color: var(--ph-ink); }
+::selection { background: var(--ph-gold); color: var(--ph-on-accent); }
+* { scrollbar-color: #4b4d53 var(--ph-bg); }
+:where(input, select, textarea) { accent-color: var(--ph-gold); }
+:where(input, textarea)::placeholder { color: var(--ph-subtle); opacity: 1; }
 :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--ph-gold-text);
   outline-offset: 3px;

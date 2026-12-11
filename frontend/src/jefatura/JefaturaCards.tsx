@@ -374,13 +374,6 @@ export function DecisionQueue({
                           <>
                             <button
                               type="button"
-                              className="jf-link-button"
-                              onClick={() => onCompare(p)}
-                            >
-                              Comparar
-                            </button>
-                            <button
-                              type="button"
                               className="jf-button jf-button-small"
                               onClick={() => onCompare(p)}
                             >

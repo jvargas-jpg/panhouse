@@ -35,15 +35,15 @@ export type ItemNavComercial = 'inicio' | 'autores' | 'proyectos' | 'pagos' | 'i
 export function ComercialSidebarNav({ activo }: { activo: ItemNavComercial }) {
   return (
     <>
-      <Link to="/" className={activo === 'inicio' ? ITEM_ACTIVO : ITEM_INACTIVO}>
+      <Link to="/" aria-current={activo === 'inicio' ? 'page' : undefined} className={activo === 'inicio' ? ITEM_ACTIVO : ITEM_INACTIVO}>
         <IconoNav path={ICONO_INICIO} />
         Inicio
       </Link>
-      <Link to="/autores" className={activo === 'autores' ? ITEM_ACTIVO : ITEM_INACTIVO}>
+      <Link to="/autores" aria-current={activo === 'autores' ? 'page' : undefined} className={activo === 'autores' ? ITEM_ACTIVO : ITEM_INACTIVO}>
         <IconoNav path={ICONO_AUTORES} />
         Autores
       </Link>
-      <Link to="/proyectos" className={activo === 'proyectos' ? ITEM_ACTIVO : ITEM_INACTIVO}>
+      <Link to="/proyectos" aria-current={activo === 'proyectos' ? 'page' : undefined} className={activo === 'proyectos' ? ITEM_ACTIVO : ITEM_INACTIVO}>
         <IconoNav path={ICONO_PROYECTOS} />
         Proyectos
       </Link>

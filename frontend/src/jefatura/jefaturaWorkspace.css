@@ -1,0 +1,17 @@
+/* Shared black and gold workspace, scoped to Jefatura. */
+.jefatura-workspace { --ph-line: #303238; --ph-line-soft: #282b30; --ph-surface-rgb: 25 27 30; }
+.jefatura-workspace .cw-page-scroll :is(.ph-surface,.ph-metric,.ph-table-wrap,.portfolio-toolbar,.portfolio-progress,.vr-management,.jf-card,.jf-kpi,.jac-card,.jac-row-priority,.ji-card,.jp-stat,.jp-list-surface,.jp-quick,.jp-quick-empty,.jd-detail,.jd-item,.jd-ask,.jd-rule,.jd-context,.jd-info-exchange,.jd-resolution,.jd-summary > div) {
+  border-radius: 0;
+  box-shadow: none;
+}
+.jefatura-workspace .jefatura-home > .ph-page-header { margin-bottom: 0; }
+.jefatura-workspace .jefatura-home .ph-page-header h1 { font-size: clamp(26px,2.3vw,34px); font-weight: 650; letter-spacing: -.045em; }
+.ph-app-frame .ph-shell.jefatura-workspace :is(.ph-page-header .ph-eyebrow,.jf-eyebrow) { color: #b5a275; font-size: 9px; font-weight: 650; letter-spacing: .16em; }
+.jefatura-workspace .jefatura-home > .grid,
+.jefatura-workspace .jefatura-home > .grid > :is(div,aside) { gap: 12px; }
+.jefatura-workspace .jefatura-home .ph-surface > div > a.text-gray-500 { color: #edc65f; text-decoration: none; }
+.jefatura-workspace .cw-page-scroll .jf-mobile-nav { display: none; }
+.jefatura-workspace .cw-page-scroll :is(.mg-kpi,.mg-goal,.mg-team,.mg-person) { border-radius: 0; }
+@media(max-width:767px) {
+  .jefatura-workspace .jefatura-home .ph-page-header h1 { font-size: 28px; }
+}

@@ -2,6 +2,12 @@ import type { ProjectGuide } from '../../../shared/projectGuide';
 import type { PreparacionProyecto } from '../../../shared/operacionEspecialista';
 import { processMapStages } from './ProjectProcessMap';
 
+export function canonicalGuideProcess(guide:Pick<ProjectGuide,'paths'>,requested:string|null){
+ if(requested==='registrar_cronogramas')return 'organizar_documentos';
+ if(['calidad','aprobacion_autor'].includes(requested??'')&&guide.paths.some(p=>p.id==='diseno'&&p.designHandoff))return 'diseno';
+ return requested;
+}
+
 /** Default entry follows the line; explicit process/map links remain available. */
 export function projectEntryPath(guide:ProjectGuide,preparation:PreparacionProyecto):string|null {
  if(guide.mode!=='operate')return null;

@@ -1,121 +1,57 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ProjectModal } from '../autores/ProjectModal';
-import { fetchAutores } from '../autores/autoresApi';
 import { Toast } from '../autores/Toast';
-import { useMe } from '../auth/useAuth';
 import { CrmSidebarLayout } from '../layout/CrmSidebarLayout';
-import { fetchProyectosPendientesContrato } from '../proyectos/proyectosPendientesApi';
 import { fetchProyectosActivos } from '../proyectos/proyectosApi';
-import { AttentionProjects } from './AttentionProjects';
-import { ComercialKpis } from './ComercialKpis';
-import { ComercialSidebarNav } from './ComercialSidebarNav';
-import { fetchMetricasComercial } from './metricasApi';
-import { QuickActions } from './QuickActions';
-import { RecentAuthors } from './RecentAuthors';
+import { fetchIndicadoresComercial } from './metricasApi';
+import { DashboardActivity, DashboardAlerts, DashboardFlow, DashboardIcon, DashboardKpi, DashboardPending } from './ComercialDashboardPanels';
+import './comercialDashboard.css';
 
-// Inicio/Dashboard de comercial — a pedido explícito del negocio, deja
-// de compartir pantalla con dirección (que sigue en AutoresPage.tsx tal
-// cual). Responde una sola pregunta: "¿qué proyectos necesitan una
-// acción mía para poder continuar al siguiente paso?" — el resto del
-// dashboard (KPIs, accesos rápidos, autores recientes) es contexto de
-// apoyo, no el centro de la pantalla.
-//
-// Métricas mensuales del endpoint existente; preparación comercial derivada
-// del mismo evaluador backend para /activos y /pendientes/contrato.
-// Conserva las query keys compartidas con Proyectos y la ficha.
 export function ComercialDashboardPage() {
-  const { data: usuario } = useMe();
+  const projects = useQuery({ queryKey: ['proyectos', 'activos'], queryFn: fetchProyectosActivos });
+  const metrics = useQuery({ queryKey: ['metricas', 'comercial', 'indicadores', '6m'], queryFn: () => fetchIndicadoresComercial('6m') });
+  const [modal, setModal] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), 4000); return () => clearTimeout(timer); }, [toast]);
 
-  const metricasQuery = useQuery({ queryKey: ['metricas', 'comercial'], queryFn: fetchMetricasComercial });
-  const pendientesContratoQuery = useQuery({
-    queryKey: ['fichas-trazabilidad', 'pendientes', 'contrato'],
-    queryFn: fetchProyectosPendientesContrato,
-  });
-  const proyectosActivosQuery = useQuery({ queryKey: ['proyectos', 'activos'], queryFn: fetchProyectosActivos });
-  const autoresQuery = useQuery({ queryKey: ['autores'], queryFn: fetchAutores });
+  const all = projects.data?.proyectos ?? [];
+  // Delivery is a persisted fact. Completed handoffs must not return to the queue.
+  const pending = all.filter(p => !p.notificadoRrpp && !p.listoParaRrpp)
+    .sort((a, b) => (a.fechaProgramadaInicio || '9999').localeCompare(b.fechaProgramadaInicio || '9999') || a.codigo.localeCompare(b.codigo));
+  const ready = all.filter(p => !p.notificadoRrpp && p.listoParaRrpp);
+  const delivered = all.filter(p => p.notificadoRrpp);
+  const month = metrics.data?.monthly.at(-1);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas' }).format(new Date());
+  const alerts = pending.filter(p => /^\d{4}-\d{2}-\d{2}/.test(p.fechaProgramadaInicio) && p.fechaProgramadaInicio.slice(0, 10) < today);
+  const scrollTo = (id: string) => {
+    const target = document.getElementById(id);
+    const viewport = target?.closest<HTMLElement>('.ph-content-scroll');
+    if (!target || !viewport) return;
+    // Scroll only the dashboard; scrollIntoView also moves the document and shell.
+    const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+    viewport.scrollTo({
+      top: viewport.scrollTop + target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - viewport.clientTop - margin,
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+  };
 
-  const [modalProyectoOpen, setModalProyectoOpen] = useState(false);
-  const [toastMensaje, setToastMensaje] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!toastMensaje) return;
-    const id = setTimeout(() => setToastMensaje(null), 3000);
-    return () => clearTimeout(id);
-  }, [toastMensaje]);
-
-  return (
-    <CrmSidebarLayout
-
-
-      contentMaxWidth="max-w-[1440px]"
-      nav={<ComercialSidebarNav activo="inicio" />}
-      overlays={
-        <>
-          {modalProyectoOpen && (
-            <ProjectModal onClose={() => setModalProyectoOpen(false)}
-                proyectoEnEdicion={null}
-                onGuardado={(mensaje) => {
-                  setModalProyectoOpen(false);
-                  setToastMensaje(mensaje);
-                }}
-            />
-          )}
-          {toastMensaje && <Toast mensaje={toastMensaje} />}
-        </>
-      }
-    >
-      <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900">Bienvenido, {usuario?.nombre ?? ''}</h1>
-          <p className="mt-1 text-sm text-gray-500">
-            Gestiona el ingreso de autores, completa las fichas comerciales y deja los proyectos listos para RRPP.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setModalProyectoOpen(true)}
-          className="flex-shrink-0 rounded-lg bg-dorado px-4 py-2.5 text-sm font-semibold text-tinta shadow-sm transition-all hover:brightness-95 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dorado/40"
-        >
-          + Nuevo proyecto
-        </button>
-      </div>
-
-      <div className="mb-6">
-        <ComercialKpis
-          autoresMes={metricasQuery.data?.kpis.clientesMesActual}
-          crecimientoAutoresPorcentaje={metricasQuery.data?.kpis.crecimientoClientesPorcentaje}
-          autoresMesError={metricasQuery.isError}
-          proyectosIniciadosMes={metricasQuery.data?.kpis.proyectosMesActual}
-          proyectosIniciadosMesError={metricasQuery.isError}
-          datosContractualesPendientes={pendientesContratoQuery.data?.proyectos.length}
-          datosContractualesPendientesError={pendientesContratoQuery.isError}
-          listosParaRrpp={proyectosActivosQuery.data?.proyectos.filter((p) => p.listoParaRrpp).length}
-          listosParaRrppError={proyectosActivosQuery.isError}
-          cargando={metricasQuery.isLoading || pendientesContratoQuery.isLoading || proyectosActivosQuery.isLoading}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <AttentionProjects
-          proyectos={(proyectosActivosQuery.data?.proyectos ?? []).filter((p) => !p.notificadoRrpp).sort((a, b) => Number(b.listoParaRrpp) - Number(a.listoParaRrpp))}
-          cargando={proyectosActivosQuery.isLoading}
-          huboError={proyectosActivosQuery.isError}
-          onReintentar={() => proyectosActivosQuery.refetch()}
-          onEnviado={() => setToastMensaje('Proyecto enviado a RRPP.')}
-        />
-
-        <div className="flex flex-col gap-6">
-          <QuickActions onNuevoProyecto={() => setModalProyectoOpen(true)} />
-          <RecentAuthors
-            autores={autoresQuery.data?.autores ?? []}
-            proyectosActivos={proyectosActivosQuery.data?.proyectos ?? []}
-            cargando={autoresQuery.isLoading || proyectosActivosQuery.isLoading}
-            huboError={autoresQuery.isError}
-            onReintentar={() => autoresQuery.refetch()}
-          />
-        </div>
-      </div>
-    </CrmSidebarLayout>
-  );
+  return <CrmSidebarLayout contentMaxWidth="max-w-none" contentClassName="commercial-dashboard" nav={null}
+    overlays={<>{modal && <ProjectModal proyectoEnEdicion={null} onClose={() => setModal(false)} onGuardado={message => { setModal(false); setToast(message); }} />}{toast && <Toast mensaje={toast} />}</>}>
+    <header className="cd-header"><div><span className="cd-eyebrow">PANHOUSE / COMERCIAL</span><h1>Tu mesa de trabajo<span>.</span></h1><p>Lo que necesita avanzar, en un solo lugar.</p></div><button className="cd-primary" onClick={() => setModal(true)}><DashboardIcon kind="plus" />Nuevo proyecto</button></header>
+    <section className="cd-kpis" aria-label="Resumen comercial">
+      <DashboardKpi label="Ingresos por completar" value={pending.length} note="Fichas que necesitan tu gestión" kind="edit" loading={projects.isLoading} error={projects.isError} onClick={() => scrollTo('cd-pending')} />
+      <DashboardKpi label="Listos para RRPP" value={ready.length} note="Completos, pendientes de enviar" kind="arrow" gold loading={projects.isLoading} error={projects.isError} onClick={() => scrollTo('cd-flow')} />
+      <DashboardKpi label="Proyectos este mes" value={month?.proyectos} note="Nuevos ingresos del mes actual" kind="folder" loading={metrics.isLoading} error={metrics.isError} onClick={() => scrollTo('cd-activity')} />
+      <DashboardKpi label="Autores este mes" value={month?.autores} note="Autores registrados este mes" kind="people" loading={metrics.isLoading} error={metrics.isError} onClick={() => scrollTo('cd-activity')} />
+    </section>
+    <div className="cd-main-grid">
+      <DashboardPending projects={pending} ready={ready} onSent={() => setToast('Proyecto enviado a RRPP.')} loading={projects.isLoading} error={projects.isError} retry={() => { void projects.refetch(); }} />
+      <DashboardFlow pending={pending.length} ready={ready} delivered={delivered.length} loading={projects.isLoading} error={projects.isError} retry={() => { void projects.refetch(); }} />
+      <DashboardActivity monthly={metrics.data?.monthly} loading={metrics.isLoading} error={metrics.isError} retry={() => { void metrics.refetch(); }} />
+      <DashboardAlerts projects={alerts} loading={projects.isLoading} error={projects.isError} retry={() => { void projects.refetch(); }} />
+    </div>
+    <footer className="cd-page-footer"><span>Una vista para decidir y avanzar.</span><Link to="/comercial/metricas">Explorar todos los indicadores <DashboardIcon kind="arrow" /></Link></footer>
+  </CrmSidebarLayout>;
 }

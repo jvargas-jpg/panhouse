@@ -9,22 +9,20 @@ import {
   fetchComparacionAsignacion,
 } from './commandCenterApi';
 import { ErrorJefatura, ExpressBadge, fechaJefatura } from './JefaturaCards';
+import { RecentWorkload } from './AssignmentWorkloadHistory';
+import { indiceRotacion } from '../../../shared/rotacionCarga';
 
 export function AssignmentCandidateDrawer({
   proyecto: inicial,
   onClose,
   onCambio,
-  modoInicial = 'contexto',
 }: {
   proyecto: ProyectoJefatura;
   onClose: () => void;
   onCambio: (mensaje: string, cerrar?: boolean) => Promise<void>;
-  modoInicial?: 'contexto' | 'candidatos';
 }) {
   const location = useLocation();
   const retorno = location.pathname + location.search;
-  const [comparando, setComparando] = useState(modoInicial === 'candidatos');
-  const candidatosRef = useRef<HTMLDivElement>(null);
   const comparacion = useQuery({
     queryKey: ['jefatura', 'candidatos', inicial.id],
     queryFn: () => fetchComparacionAsignacion(inicial.id),
@@ -38,20 +36,17 @@ export function AssignmentCandidateDrawer({
     : (comparacion.data?.candidatos ?? []);
   const sinDatos =
     !comparacion.data || comparacion.isError || comparacion.isFetching;
-  const [confirmando, setConfirmando] = useState(false);
-  const [seleccion, setSeleccion] = useState(
-    proyecto.recomendacion?.especialistaId ?? proyecto.especialista?.id ?? '',
-  );
+  const [seleccion, setSeleccion] = useState('');
+  const seleccionManual = useRef(false);
   const [motivo, setMotivo] = useState('');
   useEffect(() => {
-    if (!seleccion && comparacion.data)
+    if (!seleccionManual.current && comparacion.data)
       setSeleccion(
         comparacion.data.proyecto.recomendacion?.especialistaId ??
           comparacion.data.proyecto.especialista?.id ??
-          '',
+          comparacion.data.candidatos[0]?.id ?? '',
       );
-  }, [comparacion.data, seleccion]);
-  useEffect(() => { if (comparando && comparacion.data) candidatosRef.current?.scrollIntoView({ block: 'start' }); }, [comparando, comparacion.data]);
+  }, [comparacion.data]);
   const dialog = useRef<HTMLDivElement>(null);
   const antes = useRef<HTMLElement | null>(null);
   const busy = useRef(false);
@@ -118,7 +113,6 @@ export function AssignmentCandidateDrawer({
   const ocupado = asignacion.isPending || express.isPending;
   busy.current = ocupado;
   const elegido = equipo.find((c) => c.id === seleccion);
-  const recomendado = sinDatos ? undefined : equipo.find(c => c.recomendado);
   return (
     <div
       className="jf-overlay"
@@ -132,12 +126,12 @@ export function AssignmentCandidateDrawer({
         aria-labelledby="jf-drawer-title"
         tabIndex={-1}
         ref={dialog}
-        className={`jf-drawer ${comparando ? 'jf-drawer-comparison' : 'jf-drawer-decision'}`}
+        className="jf-drawer jf-drawer-comparison jf-assignment-picker"
       >
         <header className="jf-drawer-head">
           <div>
             <p className="jf-eyebrow">DECISIÓN DE JEFATURA</p>
-            <h2 id="jf-drawer-title">{comparando ? 'Comparar especialistas' : proyecto.especialista ? 'Reasignar Especialista' : 'Asignar Especialista'}</h2>
+            <h2 id="jf-drawer-title">{proyecto.especialista ? 'Reasignar Especialista' : 'Asignar Especialista'}</h2>
           </div>
           <button
             type="button"
@@ -150,7 +144,7 @@ export function AssignmentCandidateDrawer({
           </button>
         </header>
         <div className="jf-drawer-body">
-          <section className="jf-project-context">
+          <details className="jf-project-context jf-assignment-context"><summary><strong>{proyecto.titulo || proyecto.autores}</strong><span>#{proyecto.codigo} · {proyecto.servicio.nombre} · Ver contexto</span></summary>
             <div className="jf-context-title">
               <div>
                 <h3>{proyecto.titulo || proyecto.autores}</h3>
@@ -248,19 +242,11 @@ export function AssignmentCandidateDrawer({
                 Decisión: {proyecto.express.motivo}
               </p>
             )}
-          </section>
-          {recomendado && <section className="jf-decision-recommendation" aria-label="Especialista recomendado">
-            <div className="jf-recommendation-heading"><p className="jf-decision-label">{proyecto.especialista ? 'Alternativa recomendada' : 'Especialista recomendado'}</p>{!comparando && <button type="button" className="jf-text-link" onClick={() => setComparando(true)}>Comparar equipo</button>}</div>
-            <h3>{recomendado.nombre}</h3>
-            <p>Carga actual <b>{recomendado.carga}</b> → después de asignar <b>{recomendado.cargaProyectada} pts</b></p>
-            <p>{recomendado.activos} activos · {recomendado.express} Express · {recomendado.enRiesgo} en riesgo</p>
-            <strong>¿Por qué?</strong><ul className="jf-reasons">{recomendado.razones.map(r => <li key={r}><RrppIcon nombre="check" className="h-3.5 w-3.5 shrink-0" />{r}</li>)}</ul>
-          </section>}
-          {!comparando && !recomendado && <button type="button" className="jf-button jf-button-secondary" onClick={() => setComparando(true)}>Comparar equipo</button>}
-          <div ref={candidatosRef} className="jf-section-heading" hidden={!comparando}>
+          </details>
+          <div className="jf-section-heading">
             <div>
-              <h3>Compara al equipo</h3>
-              <p>La carga ponderada considera la composición de servicios.</p>
+              <h3>Selecciona al Especialista</h3>
+              <p>La persona recomendada está marcada. Puedes elegir otra antes de asignar.</p>
             </div>
             <span>
               {comparacion.isLoading
@@ -270,7 +256,7 @@ export function AssignmentCandidateDrawer({
                   : `${equipo.length} especialistas`}
             </span>
           </div>
-          <fieldset className="jf-candidates" hidden={!comparando && !comparacion.isError && !comparacion.isLoading}>
+          <fieldset className="jf-candidates">
             <legend className="sr-only">Elige Especialista responsable</legend>
             {comparacion.isError && (
               <ErrorJefatura
@@ -291,7 +277,7 @@ export function AssignmentCandidateDrawer({
               return (
                 <label
                   key={c.id}
-                  className={`jf-candidate ${seleccion === c.id ? 'jf-candidate-selected' : ''}`}
+                  className={`jf-candidate ${seleccion === c.id ? 'jf-candidate-selected' : ''} ${recomendado ? 'jf-candidate-recommended' : ''}`}
                 >
                   <input
                     type="radio"
@@ -300,7 +286,7 @@ export function AssignmentCandidateDrawer({
                     checked={seleccion === c.id}
                     onChange={() => {
                       setSeleccion(c.id);
-                      setConfirmando(false);
+                      seleccionManual.current = true;
                     }}
                     disabled={ocupado || sinDatos}
                   />
@@ -358,6 +344,8 @@ export function AssignmentCandidateDrawer({
                       </strong>
                       {c.esActual && <span>· Proyecto ya incluido</span>}
                     </p>
+                    <RecentWorkload history={c.rotacionCarga} compact />
+                    <p className="jf-candidate-projection">Índice para este servicio: <strong>{indiceRotacion({ ...c, carga: c.cargaProyectada }, proyecto.servicio).toLocaleString('es-VE', { maximumFractionDigits: 2 })}</strong> · Carga proyectada y rotación de servicios</p>
                     {recomendado && (
                       <ul className="jf-reasons">
                         {proyecto.recomendacion!.razones.map((r) => (
@@ -381,23 +369,13 @@ export function AssignmentCandidateDrawer({
               No hay Especialistas activos disponibles para asignación.
             </p>
           )}
+          {elegido && <RecentWorkload history={elegido.rotacionCarga} />}
           {(asignacion.isError || express.isError) && (
             <div role="alert" className="jf-error">
               {(asignacion.error ?? express.error)?.message}
             </div>
           )}
         </div>
-        {confirmando && elegido && (
-          <section
-            className="jf-reassign-confirmation"
-            aria-label="Confirmar cambio de responsable"
-          >
-            <strong>
-              {proyecto.especialista?.nombre} → {elegido.nombre}
-            </strong>
-            <p>La asignación anterior quedará registrada en el historial.</p>
-          </section>
-        )}
         <footer className="jf-drawer-footer">
           <nav className="jf-decision-links" aria-label="Consulta del proyecto">
             <Link to={`/proyectos/${proyecto.id}?volver=${encodeURIComponent(retorno)}`}>Ver proyecto</Link>
@@ -415,10 +393,10 @@ export function AssignmentCandidateDrawer({
             <button
               className="jf-button jf-button-secondary"
               type="button"
-              onClick={() => (confirmando ? setConfirmando(false) : onClose())}
+              onClick={onClose}
               disabled={ocupado}
             >
-              {confirmando ? 'Volver a comparar' : 'Cancelar'}
+              Cancelar
             </button>
             <button
               className="jf-button"
@@ -430,18 +408,11 @@ export function AssignmentCandidateDrawer({
                 !proyecto.entregadoJefatura ||
                 proyecto.especialista?.id === seleccion
               }
-              onClick={() => {
-                if (proyecto.especialista && !confirmando) setConfirmando(true);
-                else asignacion.mutate();
-              }}
+              onClick={() => asignacion.mutate()}
             >
               {asignacion.isPending
                 ? 'Asignando…'
-                : proyecto.especialista
-                  ? confirmando
-                    ? 'Confirmar reasignación'
-                    : 'Reasignar proyecto'
-                  : elegido ? `Asignar a ${elegido.nombre}` : 'Seleccionar Especialista'}
+                : proyecto.especialista ? 'Reasignar' : 'Asignar'}
             </button>
           </div>
         </footer>

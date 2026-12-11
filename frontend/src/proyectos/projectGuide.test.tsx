@@ -38,6 +38,14 @@ function data(supervise=false):ProjectCommandCenter {
  } as unknown as ProjectCommandCenter;
 }
 describe('Navegación y guía editorial',()=>{
+ it.each(['package_ready','final_package'] as const)('Diseño tiene una sola guía de paquete final en %s, sin el registro manual anticipado',stage=>{
+  const center=data(),base=center.guide!.paths[0];
+  center.guide!.currentPath='diseno';center.guide!.paths=[{...base,id:'diseno',label:'Diseño',designHandoff:true,waitingFor:stage==='final_package'?'Diseñador externo':null,requirements:[],currentStep:stage==='package_ready'?'Solicitar paquete final':'En espera del diseñador'}];
+  center.guide!.finalPackage.canPrepare=true;
+  const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=diseno',cache=>cache.setQueryData(['design-handoff','qa'],{id:'handoff',title:'Libro QA',ready:true,requirements:[],files:{},deliveries:{},designerId:'designer',designerName:'Mateo',designerUrl:null,issuedAt:'2026-12-09T12:00:00Z',completedAt:null,specialistContinued:true,stage,finalReview:{started:true,approved:true},finalPackage:{requested:stage==='final_package',received:false,approvedFiles:[]}}));
+  expect(html).toContain(stage==='package_ready'?'El Autor y la Revisión Final están listos':'En espera del diseñador');
+  expect(html).not.toContain('data-guide-stage="PAQUETE FINAL"');expect(html).not.toContain('Registrar paquete preparado');expect(html).not.toContain('Liberar paquete');expect(html).not.toContain('pg-final-disclosure');
+ });
  it('permite saltar entre Corrección y Reunión creativa sin habilitar Continuar mientras hay entregas pendientes',()=>{
   const center=data(),base=center.guide!.paths[0];
   center.guide!.paths=[{...base,id:'correccion',label:'Corrección',waitingFor:'Corrector externo',currentStep:'Corrección en proceso',correctionExternal:true},{...base,id:'direccion_creativa',label:'Reunión creativa',waitingFor:'Líder Creativo',currentStep:'Esperando reunión creativa'}];

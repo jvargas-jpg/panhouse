@@ -43,6 +43,8 @@ import { obtenerAutoresPorProyectos } from './proyectosAutores.js';
 import { registrarEvento } from './auditLog.js';
 import { evaluarPlazoCorreccion } from './correccionSla.js';
 import { plazoDiseno } from './disenoSla.js';
+import { obtenerHistorialCarga } from './historialCarga.js';
+import { esServicioLigero, indiceRotacion, type ServicioRotacion } from '../../shared/rotacionCarga.js';
 
 const fecha = (v: string) => new Date(`${v}T00:00:00Z`);
 type Decision = Pick<
@@ -126,24 +128,32 @@ export function evaluarAtencionJefatura(
 
 export function ordenarCandidatos(
   equipo: CapacidadJefatura[],
+  servicio?: ServicioRotacion,
 ): CapacidadJefatura[] {
   return [...equipo].sort(
     (a, b) =>
-      a.carga - b.carga ||
+      indiceRotacion(a, servicio) - indiceRotacion(b, servicio) ||
       a.enRiesgo - b.enRiesgo ||
       a.express - b.express ||
+      (servicio && esServicioLigero(servicio, a.rotacionCarga?.pesoLigero ?? b.rotacionCarga?.pesoLigero ?? 1) ? (b.rotacionCarga?.saldo ?? 0)-(a.rotacionCarga?.saldo ?? 0) : 0) ||
       a.nombre.localeCompare(b.nombre, 'es') ||
       a.id.localeCompare(b.id),
   );
 }
-export function recomendarEspecialista(equipo: CapacidadJefatura[]) {
-  const orden = ordenarCandidatos(equipo);
+export function recomendarEspecialista(equipo: CapacidadJefatura[], servicio?: ServicioRotacion) {
+  const orden = ordenarCandidatos(equipo, servicio);
   const primero = orden[0];
   if (!primero) return null;
-  const mismaCarga = orden.filter((c) => c.carga === primero.carga);
-  const razones = [
-    `Carga ponderada mínima del equipo: ${primero.carga} puntos.`,
-  ];
+  const indice = (c: CapacidadJefatura) => indiceRotacion(c, servicio);
+  const mismaCarga = orden.filter((c) => indice(c) === indice(primero));
+  const conHistorial = !!servicio && equipo.some(c => (c.rotacionCarga?.saldo ?? 0) > 0);
+  const ligero = servicio && esServicioLigero(servicio, primero.rotacionCarga?.pesoLigero ?? 1);
+  const razones = [conHistorial && !ligero
+    ? `Índice orientativo mínimo del equipo: ${indice(primero)} (carga activa ${primero.carga} + ajuste por rotación ${Math.round((indice(primero)-primero.carga)*100)/100}).`
+    : `Carga ponderada mínima del equipo: ${primero.carga} puntos.`];
+  if (conHistorial) razones.push(ligero
+    ? 'Para un trabajo ligero, en igualdad de carga, riesgo y Express se prioriza a quien viene de mayor carga intensa. Su saldo disminuye cuando lo completa.'
+    : 'Los trabajos intensos completados dejan un saldo de rotación. Completar servicios ligeros lo reduce; esperar días no lo modifica.');
   if (mismaCarga.some((c) => c.enRiesgo > primero.enRiesgo))
     razones.push(
       `En igualdad de carga, menos proyectos en riesgo: ${primero.enRiesgo}.`,
@@ -156,11 +166,14 @@ export function recomendarEspecialista(equipo: CapacidadJefatura[]) {
     razones.push(
       `En igualdad de carga y riesgo, menos Express confirmados: ${primero.express}.`,
     );
+  else if (ligero && mismaCarga.some(c => (c.rotacionCarga?.saldo ?? 0) < (primero.rotacionCarga?.saldo ?? 0)))
+    razones.push('En igualdad de carga, riesgo y Express se favorece alternar con un servicio ligero.');
   else if (mismaCarga.length > 1)
     razones.push(
       'Empate operativo; orden estable por nombre. Puedes elegir otro especialista.',
     );
   if (primero.activos === 0) razones.push('Sin proyectos activos asignados.');
+  if (conHistorial && (primero.rotacionCarga?.saldo ?? 0) > 0) razones.push(`Saldo de rotación: ${primero.rotacionCarga!.saldo} puntos. Es una sugerencia; Jefatura puede elegir otra persona.`);
   return { especialistaId: primero.id, nombre: primero.nombre, razones };
 }
 
@@ -208,7 +221,7 @@ export async function obtenerDashboardJefatura(
     .from(disenoVersiones)
     .orderBy(disenoVersiones.disenoId, desc(disenoVersiones.numero))
     .as('ultima_version_diseno');
-  const [filas, personas, trabajos, asignaciones, pausasActivas, creativas] =
+  const [filas, personas, trabajos, asignaciones, pausasActivas, creativas, historialCarga] =
     await Promise.all([
       db
         .select({
@@ -298,6 +311,7 @@ export async function obtenerDashboardJefatura(
         .from(direccionesCreativas)
         .innerJoin(proyectos, eq(proyectos.id, direccionesCreativas.proyectoId))
         .where(ambito),
+      obtenerHistorialCarga(ahora),
     ]);
   const autoresPorProyecto = await obtenerAutoresPorProyectos(
     filas.map((f) => f.p.id),
@@ -462,11 +476,11 @@ export async function obtenerDashboardJefatura(
           express: propios.filter((p) => p.express.estado === 'confirmado')
             .length,
           enRiesgo: propios.filter((p) => p.riesgo.atencion).length,
+          rotacionCarga: historialCarga.get(u.id),
           servicios: [...composicion.values()],
         };
       }),
   );
-  const recomendacion = recomendarEspecialista(teamCapacity);
   const idsAmbito = new Set(
     filas
       .filter(
@@ -479,7 +493,7 @@ export async function obtenerDashboardJefatura(
   );
   const listado = todos
     .filter((p) => idsAmbito.has(p.id))
-    .map((p) => ({ ...p, recomendacion: p.porAsignar ? recomendacion : null }));
+    .map((p) => ({ ...p, recomendacion: p.porAsignar ? recomendarEspecialista(teamCapacity, p.servicio) : null }));
   listado.sort(
     (a, b) =>
       Number(b.express.estado === 'confirmado') -

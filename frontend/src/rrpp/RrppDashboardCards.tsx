@@ -84,7 +84,7 @@ export function RrppKpis({
     },
   ] as const;
   return (
-    <div className="mb-5 grid grid-cols-1 gap-4 min-[360px]:grid-cols-2 xl:grid-cols-4">
+    <div className="cd-kpis rrpp-home-kpis" aria-label="Resumen de RRPP">
       {items.map((item) => (
         <button
           type="button"
@@ -95,31 +95,22 @@ export function RrppKpis({
               ? onRetry()
               : onSelect(item.tab, 'proceso' in item && item.proceso)
           }
-          className="relative min-w-0 rounded-xl border border-gray-200/70 bg-white p-5 text-left shadow-sm transition-colors hover:border-dorado/40 focus-visible:ring-2 focus-visible:ring-dorado/50 disabled:cursor-wait"
+          className={'cd-kpi' + (item.tab === 'conceptos' ? ' cd-kpi-gold' : '')}
         >
-          <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+          <span className="cd-kpi-top"><span>{item.nombre}</span>
             <RrppIcon nombre={item.icono} />
           </span>
-          <p className="text-[11px] font-semibold uppercase leading-4 text-slate-500">
-            {item.nombre}
-          </p>
           {loading ? (
             <span
               aria-label="Cargando indicador"
-              className="my-2 block h-8 w-12 animate-pulse rounded bg-gray-100"
+              className="cd-skeleton cd-kpi-value"
             />
           ) : (
-            <p className="mt-1 text-[32px] font-bold leading-9 tracking-tight text-gray-900">
+            <strong className="cd-kpi-value">
               {error ? '—' : (item.valor ?? '—')}
-            </p>
+            </strong>
           )}
-          <p className="mt-1 text-xs leading-5 text-slate-500">
-            {error ? 'Reintentar carga' : item.ayuda}
-          </p>
-          <RrppIcon
-            nombre="flecha"
-            className="absolute right-5 top-[94px] h-4 w-4 text-amber-600"
-          />
+          <span className="cd-kpi-bottom"><span>{error ? 'Reintentar carga' : item.ayuda}</span><RrppIcon nombre="flecha" /></span>
         </button>
       ))}
     </div>

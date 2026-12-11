@@ -1,9 +1,9 @@
 import { coverRound, createCoverValidation, saveValidationRound, type ValidationRound } from './coverValidation.js';
-import { validationWorkIdentity, validationWorkLabel } from '../../shared/validationWork.js';
+import { validationDesignWait, validationWorkIdentity, validationWorkLabel } from '../../shared/validationWork.js';
 import { createHash } from 'node:crypto';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { auditLogs, autores, colecciones, direccionesCreativas, disenos, disenoVersiones, externalIntegrations, fichaCalidadFases, fichasTrazabilidad, notificaciones, projectAssignments, projectDriveFolders, projectDriveWorkspaces, proyectos, users, validationDeliveryOutbox, workItems, type Rol } from '../db/schema/index.js';
+import { auditLogs, autores, colecciones, designHandoffs, direccionesCreativas, disenos, disenoVersiones, externalIntegrations, fichaCalidadFases, fichasTrazabilidad, notificaciones, projectAssignments, projectDriveFolders, projectDriveWorkspaces, proyectos, users, validationDeliveryOutbox, workItems, type Rol } from '../db/schema/index.js';
 import { withCorporateDrive, type CorporateDriveOperation } from '../modules/integrations/google-drive/corporate.js';
 import { asignarConHistorial } from './assignments.js';
 import { registrarEvento, type AccionAuditoria } from './auditLog.js';
@@ -13,6 +13,7 @@ import { parseEditorialDriveId } from './editorDrive.js';
 import type { Tx } from './tx.js';
 import { transicionarWorkItemPorId } from './workItems.js';
 import { DRIVE_DELIVERY_SCOPE } from '../modules/integrations/google-drive/config.js';
+import type { ValidatorCandidate } from '../../shared/validationAssignments.js';
 
 type Actor = { id: string; rol: Rol };
 export function validationEnsure(value: unknown, message: string, status = 409): asserts value { if (!value) throw new ErrorDiseno(status, message); }
@@ -83,7 +84,7 @@ export async function requestValidator(id: string, actor: Actor, operate: Corpor
   if (c.q.validatorRequestedAt) return { ok: true };
   await saveValidationRound(tx, c, { validatorRequestedAt: new Date(), validatorRequestedById: actor.id });
   await validationEvent(tx, c, actor.id, 'VALIDADOR_SOLICITADO');
-  await notice(tx, c.p.id, 'jefe_area', null, `${c.p.tituloDefinitivo?.trim() || c.p.titulo || c.p.codigo} necesita Validador para ${contextLabel(c)}`, '/?vista=solicitudes');
+  await notice(tx, c.p.id, 'jefe_area', null, `${c.p.tituloDefinitivo?.trim() || c.p.titulo || c.p.codigo} necesita Validador para ${contextLabel(c)}`, '/?vista=asignaciones&equipo=validadores');
   return { ok: true };
  });
 }
@@ -190,8 +191,9 @@ export async function uploadValidation(id: string, input: { name: string; conten
  });
 }
 async function commentsPrecede(tx: Tx, c: Context, previous?: typeof disenoVersiones.$inferSelect) {
- const portal=await tx.execute(sql`SELECT id FROM design_handoffs WHERE layout_design_id=${c.d.id} AND journey IS NOT NULL`);if(portal.rows.length)return true;
- if (c.v.numero <= 0 || !previous?.feedbackArchivoUrl || !previous.feedbackEn) return false;
+ if(!c.isCover){const [portal]=await tx.select().from(designHandoffs).where(eq(designHandoffs.layoutDesignId,c.d.id));if(portal?.journey?.authorFeedbackValidationId===c.q.id)return false;}
+ if (c.v.numero <= 0 || !previous) return false;
+ if (!previous.feedbackArchivoUrl || !previous.feedbackEn) return false;
  if (c.isCover) {
   const [work] = await tx.select().from(workItems).where(and(eq(workItems.proyectoId, c.p.id), eq(workItems.tipo, 'validacion_cubierta'), eq(workItems.businessKey, previous.id)));
   const q = work ? coverRound(work) : null;
@@ -219,7 +221,7 @@ export async function decideValidation(id: string, input: { result: 'comentarios
   const [person] = await tx.select().from(users).where(eq(users.id, actor.id));
   await saveValidationRound(tx, c, { aprobado: approved, decisionKey: input.key, iniciadoEn: c.q.iniciadoEn ?? now, iniciadoPorId: c.q.iniciadoPorId ?? actor.id, revisadoEn: now, revisadoPorId: actor.id, nombreQuienRecibe: person?.nombre, comentariosUrl: url, cantidadComentarios: approved ? 0 : input.comments ?? null, observaciones: input.observations ?? null });
   await transicionarWorkItemPorId(tx, c.q.workItemId!, 'completado');
-  if(approved){const portal=await tx.execute(sql`UPDATE design_handoffs SET completed_at=${now} WHERE layout_design_id=${c.d.id} AND journey IS NOT NULL RETURNING id`);if(portal.rows[0]){const {queueDesignSlack}=await import('./designSlack.js');await queueDesignSlack(tx,String(portal.rows[0].id),`validator-approved:${id}`,`${c.q.pdfVersion} Tripa fue aprobada por el Validador. La revisión está completada.`);}}
+  if(approved)await (await import('./designManuscript.js')).afterJourneyValidation(tx,c.d.id,id);
   if (!approved) {
    await tx.update(disenoVersiones).set({ feedback: input.observations ?? 'Aplicar comentarios del Validador', feedbackArchivoUrl: url, feedbackEn: now, cantidadComentarios: input.comments ?? null }).where(eq(disenoVersiones.id, c.v.id));
    await tx.update(disenos).set({ cerradoEn: null }).where(eq(disenos.id, c.d.id));
@@ -233,7 +235,7 @@ export async function decideValidation(id: string, input: { result: 'comentarios
     }
    }
    const portal=await tx.execute(sql`SELECT id FROM design_handoffs WHERE layout_design_id=${c.d.id} AND journey IS NOT NULL`);
-   if(portal.rows[0]){const {queueDesignSlack}=await import('./designSlack.js');await queueDesignSlack(tx,String(portal.rows[0].id),`validator-feedback:${id}`,`El Validador envió comentarios de ${c.q.pdfVersion}. Ingresa para descargar el archivo y subir V${c.v.numero+1} Tripa.`);}else{
+   if(portal.rows[0]){const {queueDesignSlack,validatorFeedbackSlackMessage}=await import('./designSlack.js');await queueDesignSlack(tx,String(portal.rows[0].id),`validator-feedback:${id}`,validatorFeedbackSlackMessage(c.v.numero));}else{
    const { folder } = await workspace(c.p.id, 'DESIGN_REVIEW_VERSIONS');
    await tx.insert(validationDeliveryOutbox).values({ ...(c.isCover ? { versionId: c.v.id } : { phaseId: id }), recipient: c.d.externalProviderEmail!, subject: `${c.p.tituloDefinitivo?.trim() || c.p.titulo || c.p.codigo}: aplicar comentarios ${c.q.pdfVersion}`, message: `Aplica los comentarios de ${contextLabel(c)}, ronda ${c.q.ronda}.\n${url}\nEntrega un archivo nuevo ${c.isCover ? 'Cubierta_' : ''}V${c.v.numero + 1}.pdf en:\nhttps://drive.google.com/drive/folders/${folder.driveFolderId}\nPanHouse detectará la entrega automáticamente.` });}
   }
@@ -258,18 +260,18 @@ export async function listValidations(actor: Actor, projectId?: string, authoriz
   .innerJoin(disenoVersiones, eq(fichaCalidadFases.disenoVersionId, disenoVersiones.id)).innerJoin(disenos, eq(disenoVersiones.disenoId, disenos.id)).innerJoin(proyectos, eq(disenos.proyectoId, proyectos.id)).innerJoin(autores, eq(proyectos.autorId, autores.id))
   .innerJoin(workItems, eq(workItems.id, fichaCalidadFases.workItemId))
   .leftJoin(projectAssignments, activeAssignmentColumn()).leftJoin(users, eq(users.id, projectAssignments.usuarioId))
-  .where(and(sql`not exists (select 1 from diseno_versiones newer where newer.diseno_id=${disenoVersiones.disenoId} and newer.numero>${disenoVersiones.numero})`, projectId ? eq(proyectos.id, projectId) : undefined, actor.rol === 'validador' ? and(eq(projectAssignments.usuarioId, actor.id), isNull(fichaCalidadFases.revisadoEn), inArray(workItems.estado, ['pendiente','en_progreso'])) : undefined)).orderBy(desc(fichaCalidadFases.solicitadoEn));
+  .where(and(sql`not exists (select 1 from diseno_versiones newer where newer.diseno_id=${disenoVersiones.disenoId} and newer.numero>${disenoVersiones.numero})`, projectId ? eq(proyectos.id, projectId) : undefined, actor.rol === 'validador' ? and(eq(projectAssignments.usuarioId, actor.id), or(and(isNull(fichaCalidadFases.revisadoEn), inArray(workItems.estado, ['pendiente','en_progreso'])), and(isNotNull(fichaCalidadFases.revisadoEn), eq(fichaCalidadFases.aprobado, false), eq(workItems.estado, 'completado')))) : undefined)).orderBy(desc(fichaCalidadFases.solicitadoEn));
  const latestByDesign = new Map<string, number>();
  for (const r of rows) latestByDesign.set(r.d.id, Math.max(latestByDesign.get(r.d.id) ?? -1, r.v.numero));
- const quality = rows.filter(r => !['retirado', 'culminado'].includes(r.p.estado) && r.v.calidadFaseId === r.q.id && r.v.numero === latestByDesign.get(r.d.id) && (actor.rol !== 'validador' || !['pausado','stand_by'].includes(r.p.estado))).map(r => ({ id: r.q.id, projectId: actor.rol === 'validador' ? undefined : r.p.id, title: r.p.tituloDefinitivo?.trim() || r.p.titulo || r.p.codigo, author: r.author, ...validationWorkIdentity(r.d.tipo, r.q.numeroFase), phase: validationWorkLabel(validationWorkIdentity(r.d.tipo, r.q.numeroFase)), round: r.q.ronda, version: `V${r.v.numero}`, dueAt: r.q.dueAt, pages: r.q.cantidadPaginas, provider: r.d.externalProviderName, validator: r.validator, requested: !!r.q.validatorRequestedAt, assigned: !!r.a, status: r.q.aprobado ? 'Todos los comentarios aplicados' : r.q.revisadoEn ? 'Esperando nueva versión de Diseño' : r.q.iniciadoEn ? `Validador revisando ${r.q.pdfVersion}` : r.a ? 'Esperando revisión del Validador' : r.q.validatorRequestedAt ? 'Esperando asignación de Jefatura' : 'Solicitar Validador' }));
+ const quality = rows.filter(r => !['retirado', 'culminado'].includes(r.p.estado) && r.v.calidadFaseId === r.q.id && r.v.numero === latestByDesign.get(r.d.id) && (actor.rol !== 'validador' || !['pausado','stand_by'].includes(r.p.estado))).map(r => ({ id: r.q.id, projectId: actor.rol === 'validador' ? undefined : r.p.id, title: r.p.tituloDefinitivo?.trim() || r.p.titulo || r.p.codigo, author: r.author, ...validationWorkIdentity(r.d.tipo, r.q.numeroFase), phase: validationWorkLabel(validationWorkIdentity(r.d.tipo, r.q.numeroFase)), round: r.q.ronda, version: `V${r.v.numero}`, dueAt: r.q.revisadoEn && r.q.aprobado === false ? null : r.q.dueAt, pages: r.q.cantidadPaginas, provider: r.d.externalProviderName, validator: r.validator, validatorId: r.a?.usuarioId ?? null, requested: !!r.q.validatorRequestedAt, assigned: !!r.a, status: r.q.aprobado ? 'Todos los comentarios aplicados' : r.q.revisadoEn ? 'Esperando nueva versión de Diseño' : r.q.iniciadoEn ? `Validador revisando ${r.q.pdfVersion}` : r.a ? 'Esperando revisión del Validador' : r.q.validatorRequestedAt ? 'Esperando asignación de Jefatura' : 'Solicitar Validador', ...(r.q.revisadoEn && r.q.aprobado === false ? validationDesignWait(r.v.numero) : {}) }));
  const covers = await db.select({ w: workItems, v: disenoVersiones, d: disenos, p: proyectos, author: autores.nombre, a: projectAssignments, validator: users.nombre }).from(workItems)
   .innerJoin(disenoVersiones, eq(workItems.businessKey, sql`${disenoVersiones.id}::text`)).innerJoin(disenos, eq(disenoVersiones.disenoId, disenos.id))
   .innerJoin(proyectos, and(eq(workItems.proyectoId, proyectos.id), eq(disenos.proyectoId, proyectos.id))).innerJoin(autores, eq(proyectos.autorId, autores.id))
   .leftJoin(projectAssignments, and(eq(projectAssignments.workItemId, workItems.id), eq(projectAssignments.tipo, 'validador'), isNull(projectAssignments.finalizadoEn))).leftJoin(users, eq(users.id, projectAssignments.usuarioId))
-  .where(and(eq(workItems.tipo, 'validacion_cubierta'), projectId ? eq(proyectos.id, projectId) : undefined, sql`not exists (select 1 from diseno_versiones newer where newer.diseno_id=${disenoVersiones.disenoId} and newer.numero>${disenoVersiones.numero})`, actor.rol === 'validador' ? and(eq(projectAssignments.usuarioId, actor.id), inArray(workItems.estado, ['pendiente','en_progreso'])) : undefined));
- const coverItems = covers.filter(r => !['retirado', 'culminado'].includes(r.p.estado) && (actor.rol !== 'validador' || (!['pausado','stand_by'].includes(r.p.estado) && !r.v.feedbackEn))).map(r => {
+  .where(and(eq(workItems.tipo, 'validacion_cubierta'), projectId ? eq(proyectos.id, projectId) : undefined, sql`not exists (select 1 from diseno_versiones newer where newer.diseno_id=${disenoVersiones.disenoId} and newer.numero>${disenoVersiones.numero})`, actor.rol === 'validador' ? and(eq(projectAssignments.usuarioId, actor.id), inArray(workItems.estado, ['pendiente','en_progreso','completado'])) : undefined));
+ const coverItems = covers.filter(r => !['retirado', 'culminado'].includes(r.p.estado) && (actor.rol !== 'validador' || (!['pausado','stand_by'].includes(r.p.estado) && (r.w.estado === 'completado' ? !!coverRound(r.w).revisadoEn && coverRound(r.w).aprobado === false : !r.v.feedbackEn)))).map(r => {
   const q = coverRound(r.w), identity = validationWorkIdentity(r.d.tipo, 0);
-  return { id: q.id, projectId: actor.rol === 'validador' ? undefined : r.p.id, title: r.p.tituloDefinitivo?.trim() || r.p.titulo || r.p.codigo, author: r.author, ...identity, phase: validationWorkLabel(identity), round: q.ronda, version: `V${r.v.numero}`, dueAt: q.dueAt, pages: null, provider: r.d.externalProviderName, validator: r.validator, requested: !!q.validatorRequestedAt, assigned: !!r.a, status: q.aprobado ? 'Todos los comentarios aplicados' : q.revisadoEn || r.v.feedbackEn ? 'Esperando nueva versión de Diseño' : q.iniciadoEn ? `Validador revisando V${r.v.numero}` : r.a ? 'Esperando revisión del Validador' : q.validatorRequestedAt ? 'Esperando asignación de Jefatura' : 'Solicitar Validador' };
+  return { id: q.id, projectId: actor.rol === 'validador' ? undefined : r.p.id, title: r.p.tituloDefinitivo?.trim() || r.p.titulo || r.p.codigo, author: r.author, ...identity, phase: validationWorkLabel(identity), round: q.ronda, version: `V${r.v.numero}`, dueAt: q.revisadoEn && q.aprobado === false ? null : q.dueAt, pages: null, provider: r.d.externalProviderName, validator: r.validator, validatorId: r.a?.usuarioId ?? null, requested: !!q.validatorRequestedAt, assigned: !!r.a, status: q.aprobado ? 'Todos los comentarios aplicados' : q.revisadoEn || r.v.feedbackEn ? 'Esperando nueva versión de Diseño' : q.iniciadoEn ? `Validador revisando V${r.v.numero}` : r.a ? 'Esperando revisión del Validador' : q.validatorRequestedAt ? 'Esperando asignación de Jefatura' : 'Solicitar Validador', ...(q.revisadoEn && q.aprobado === false ? validationDesignWait(r.v.numero) : {}) };
  });
  return [...quality, ...coverItems,...await (await import('./designJourney.js')).designPreflightRequests(actor,projectId)];
 }
@@ -279,20 +281,30 @@ export async function validationDetail(id: string, actor: Actor) {
  validationEnsure(actor.rol === 'validador', 'Rol no autorizado', 403);
  return db.transaction(async tx => {
   const c = await lockValidation(tx, id, actor); await current(c, tx);
-  validationEnsure(!c.q.revisadoEn, 'Ronda cerrada', 404);
+  validationEnsure(!c.q.revisadoEn || c.q.aprobado === false, 'Ronda cerrada', 404);
+  const waiting = !!c.q.revisadoEn && c.q.aprobado === false;
   const [author] = await tx.select().from(autores).where(eq(autores.id, c.p.autorId));
   const [collection] = c.p.coleccionId ? await tx.select({ name: colecciones.nombre }).from(colecciones).where(eq(colecciones.id, c.p.coleccionId)) : [];
   const [previous] = await tx.select().from(disenoVersiones).where(and(eq(disenoVersiones.disenoId, c.d.id), eq(disenoVersiones.numero, c.v.numero - 1)));
   const materials = [{ label: 'Versión para revisar', url: c.v.enlace, role: 'current' }, { label: c.isCover ? 'Referencia original de cubierta' : 'Tripa originalmente entregada a Diseño', url: safeDrive(c.d.fuenteUrl), role: 'source' }, { label: 'Versión anterior comentada', url: safeDrive(previous?.feedbackArchivoUrl), role: 'previous_comments' }, { label: 'Versión de referencia', url: safeDrive(previous?.enlace), role: 'previous' }, { label: 'Números legales', url: safeDrive(c.q.numerosLegalesUrl), role: 'legal' }].filter(m => m.url).map(m => ({ ...m, url: `/api/validaciones/${id}/archivo?material=${m.role}` }));
-  const portal=await tx.execute(sql`SELECT id FROM design_handoffs WHERE layout_design_id=${c.d.id} AND journey IS NOT NULL LIMIT 1`);
-  return { id, designJourney:!!portal.rows.length, title: c.p.tituloDefinitivo?.trim() || c.p.titulo || c.p.codigo, author: author?.nombre, collectionName: collection?.name ?? null, ...validationWorkIdentity(c.d.tipo, c.q.numeroFase), phase: contextLabel(c), phaseNumber: c.q.numeroFase, round: c.q.ronda, version: `V${c.v.numero}`, dueAt: c.q.dueAt, provider: c.d.externalProviderName, assignmentId: c.assignment!.id, started: !!c.q.iniciadoEn, canApprove: await commentsPrecede(tx, c, previous), upload: c.q.commentsUpload?.assignmentId === c.assignment!.id ? { name: c.q.commentsUpload.name, fileId: c.q.commentsUpload.fileId } : null, materials };
+  const [portal]=await tx.select().from(designHandoffs).where(eq(designHandoffs.layoutDesignId,c.d.id));
+  const returned=portal?.journey?.authorFeedbackValidationId===id?portal.journey.reviews.manuscript?.at(-1):undefined;
+  if(returned?.status==='changes_requested'&&returned.feedbackFile)materials.unshift({label:'Archivo con comentarios del Autor',url:`/api/validaciones/${id}/archivo?material=author_comments`,role:'author_comments'});
+  return { id, designJourney:!!portal?.journey, authorFeedback:returned?.status==='changes_requested'?{text:returned.feedback??null}:undefined, title: c.p.tituloDefinitivo?.trim() || c.p.titulo || c.p.codigo, author: author?.nombre, collectionName: collection?.name ?? null, ...validationWorkIdentity(c.d.tipo, c.q.numeroFase), phase: contextLabel(c), phaseNumber: c.q.numeroFase, round: c.q.ronda, version: `V${c.v.numero}`, dueAt: waiting ? null : c.q.dueAt, provider: c.d.externalProviderName, assignmentId: c.assignment!.id, started: !!c.q.iniciadoEn, canApprove: !waiting && await commentsPrecede(tx, c, previous), upload: !waiting && c.q.commentsUpload?.assignmentId === c.assignment!.id ? { name: c.q.commentsUpload.name, fileId: c.q.commentsUpload.fileId } : null, materials: waiting ? [] : materials, ...(waiting ? validationDesignWait(c.v.numero) : {}) };
  });
 }
 function safeDrive(url: string | null | undefined) { if (!url) return null; try { parseEditorialDriveId(url); return url; } catch { return null; } }
-export type ValidationMaterial = 'current' | 'source' | 'previous' | 'previous_comments' | 'legal';
+export type ValidationMaterial = 'current' | 'source' | 'previous' | 'previous_comments' | 'legal' | 'author_comments';
 export async function readValidationFile(id: string, actor: Actor, material: ValidationMaterial = 'current', operate: CorporateDriveOperation = withCorporateDrive) {
  const c = await db.transaction(async tx => { const c = await lockValidation(tx, id, actor); await current(c, tx); validationEnsure(!c.q.revisadoEn, 'Ronda cerrada', 404); return c; });
  validationEnsure(actor.rol === 'validador', 'Rol no autorizado', 403);
+ if(material==='author_comments'){
+  const [portal]=await db.select().from(designHandoffs).where(eq(designHandoffs.layoutDesignId,c.d.id));const review=portal?.journey?.reviews.manuscript?.at(-1);
+  validationEnsure(portal?.journey?.authorFeedbackValidationId===id&&review?.versionId===c.v.id&&review.status==='changes_requested'&&review.feedbackFile,'No hay comentarios del Autor en esta revisión',404);
+  const file=review.feedbackFile,content=await (await import('./editorialPrivateFiles.js')).readEditorialPrivateFile(file.driveFileId);
+  await db.transaction(async tx=>{const checked=await lockValidation(tx,id,actor);await current(checked,tx);validationEnsure(!checked.q.revisadoEn,'Ronda cerrada',404);});
+  return {content,mimeType:file.mimeType};
+ }
  const [previous] = await db.select().from(disenoVersiones).where(and(eq(disenoVersiones.disenoId, c.d.id), eq(disenoVersiones.numero, c.v.numero - 1)));
  const [qualityPrevious] = previous?.calidadFaseId ? await db.select().from(fichaCalidadFases).where(eq(fichaCalidadFases.id, previous.calidadFaseId)) : [];
  const [coverPrevious] = c.isCover && previous ? await db.select().from(workItems).where(and(eq(workItems.tipo, 'validacion_cubierta'), eq(workItems.businessKey, previous.id), eq(workItems.proyectoId, c.p.id))) : [];
@@ -327,11 +339,23 @@ export async function readValidationFile(id: string, actor: Actor, material: Val
   return { content: await storage.readAuthorRevision(fileId!, revisionId), mimeType: file.mimeType };
  });
 }
-export async function validationCandidates(actor: Actor) {
+export async function validationCandidates(actor: Actor): Promise<ValidatorCandidate[]> {
  validationEnsure(actor.rol === 'jefe_area', 'Solo Jefatura consulta candidatos', 403);
  const rows = await db.select({ id: users.id, name: users.nombre }).from(users).where(and(eq(users.rol, 'validador'), eq(users.activo, true)));
- const assignments = await db.select({ user: projectAssignments.usuarioId }).from(projectAssignments).innerJoin(workItems, eq(workItems.id, projectAssignments.workItemId)).where(and(eq(projectAssignments.tipo, 'validador'), isNull(projectAssignments.finalizadoEn), isNull(workItems.fechaFinReal)));
- return rows.map(u => ({ ...u, pending: assignments.filter(a => a.user === u.id).length }));
+ // Use the same current rounds as the operational inbox. Old PDF versions,
+ // completed rounds and closed projects must not inflate a person's load.
+ const validations = await listValidations(actor);
+ const now = Date.now();
+ return rows.map(u => {
+  const own = validations.filter(v => v.validatorId === u.id && v.status !== 'Todos los comentarios aplicados');
+  const waiting = (v: typeof own[number]) => 'waitingForDesign' in v && !!v.waitingForDesign;
+  const ready = own.filter(v => !waiting(v));
+  return { ...u, pending: own.length, reviewing: ready.filter(v => v.status.startsWith('Validador revisando')).length,
+   waitingDesign: own.filter(waiting).length, overdue: ready.filter(v => v.dueAt && new Date(v.dueAt).getTime() < now).length,
+   knownPages: ready.reduce((sum, v) => sum + (v.pages ?? 0), 0), unknownPages: ready.filter(v => v.pages === null).length,
+   assignments: own.map(v => ({ id: v.id, projectId: v.projectId, title: v.title, phase: v.phase, version: v.version, dueAt: v.dueAt instanceof Date ? v.dueAt.toISOString() : v.dueAt, waitingDesign: waiting(v) })),
+  };
+ }).sort((a,b) => a.pending-b.pending || a.overdue-b.overdue || a.name.localeCompare(b.name,'es') || a.id.localeCompare(b.id));
 }
 export async function validationConfigurationWarnings(actor: Actor) {
  if (actor.rol === 'validador') return [];

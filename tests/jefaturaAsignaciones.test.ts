@@ -85,6 +85,25 @@ beforeEach(async () => {
 });
 
 describe('Asignaciones y carga: fuente canónica, filtros y proyección', () => {
+  it('considera la secuencia de ghost completados sin ventana de días ni atribuir el historial a una FK desincronizada', async () => {
+    const now = Date.now(), start = new Date(now - 120 * 86400000), end = new Date(now - 86400000);
+    const first = await proyecto({ estado: 'culminado', especialistaId: b });
+    await db.update(servicios).set({ codigo: 'EF', pesoComplejidad: 4 }).where(eq(servicios.id, first.servicioId));
+    const second = await proyecto({ estado: 'culminado', especialistaId: b, servicioId: first.servicioId });
+    for (const p of [first, second]) {
+      await db.insert(projectAssignments).values({ proyectoId: p.id, tipo: 'especialista', usuarioId: a, asignadoEn: start });
+      await db.insert(auditLogs).values({ accion: 'PROYECTO_ESTADO_CAMBIADO', entityType: 'proyecto', entityId: p.id, proyectoId: p.id, detalles: { anterior: 'en_proceso', nuevo: 'culminado' }, createdAt: end });
+    }
+    await proyecto({ especialistaId: b, servicioId: first.servicioId });
+    const next = await proyecto({ servicioId: first.servicioId });
+    const result = await get(`/api/jefatura/proyectos/${next.id}/candidatos`);
+    expect(result.statusCode).toBe(200);
+    const data = result.json();
+    expect(data.proyecto.recomendacion.especialistaId).toBe(b);
+    expect(data.candidatos.find((c: any) => c.id === a)).toMatchObject({ carga: 0, activos: 0, rotacionCarga: { saldo: 8 } });
+    expect(data.candidatos.find((c: any) => c.id === a).rotacionCarga.movimientos).toHaveLength(2);
+    expect(data.candidatos.find((c: any) => c.id === b)).toMatchObject({ carga: 4, activos: 1 });
+  });
   it('handoff RRPP → decisión → assignment actualiza Inicio, Proyecto, Ficha e inbox sin activar otros gates', async () => {
     const p = await proyecto({ notificadoJefatura: false, notificadoRrpp: true });
     await crearFichaComercialCompleta(p.id);
@@ -424,7 +443,7 @@ describe('Asignaciones y carga: fuente canónica, filtros y proyección', () => 
     expect(await db.select().from(notificaciones)).toHaveLength(1);
     expect((await asignar(p.id, b, a)).statusCode).toBe(200);
   });
-  it('mantiene siete lecturas por lotes con 1 y 31 proyectos, y limita la respuesta paginada', async () => {
+  it('mantiene ocho lecturas por lotes, incluido el historial, con 1 y 31 proyectos y limita la respuesta paginada', async () => {
     const p = await proyecto();
     const [fila] = await db
       .select()
@@ -440,7 +459,7 @@ describe('Asignaciones y carga: fuente canónica, filtros y proyección', () => 
     const lecturas = vi.spyOn(db, 'select');
     try {
       expect((await obtenerAsignacionesJefatura(filtros)).total).toBe(1);
-      expect(lecturas).toHaveBeenCalledTimes(7);
+      expect(lecturas).toHaveBeenCalledTimes(8);
       lecturas.mockClear();
       await db
         .insert(proyectos)
@@ -452,7 +471,7 @@ describe('Asignaciones y carga: fuente canónica, filtros y proyección', () => 
           })),
         );
       const resultado = await obtenerAsignacionesJefatura(filtros);
-      expect(lecturas).toHaveBeenCalledTimes(7);
+      expect(lecturas).toHaveBeenCalledTimes(8);
       expect(resultado).toMatchObject({ total: 31, pages: 2, pageSize: 20 });
       expect(resultado.proyectos).toHaveLength(20);
     } finally {

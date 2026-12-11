@@ -12,6 +12,7 @@ import { fetchAsignacionesJefatura } from './commandCenterApi';
 import { ErrorJefatura, ExpressBadge } from './JefaturaCards';
 import { RrppIcon } from '../rrpp/RrppIcons';
 import './asignaciones.css';
+import { RecentWorkload } from './AssignmentWorkloadHistory';
 
 const tabs = [
   { id: 'porAsignar', nombre: 'Por asignar', icono: 'ingreso' },
@@ -122,13 +123,6 @@ function FilaProyecto({
       </div>
       <div className="jac-row-actions">
         <button
-          className="jf-button jf-button-secondary"
-          onClick={(e) => { e.stopPropagation(); onCompare(p, 'candidatos'); }}
-        >
-          <RrppIcon nombre="comparar" />
-          Comparar
-        </button>
-        <button
           className={`jf-button ${p.especialista ? 'jac-reassign' : ''}`}
           onClick={(e) => { e.stopPropagation(); onCompare(p, 'contexto'); }}
           disabled={!p.entregadoJefatura}
@@ -167,7 +161,7 @@ function CapacidadEquipo({
             <RrppIcon nombre="equipo" />
             Capacidad del equipo
           </h2>
-          <p>Carga ponderada actual del equipo</p>
+          <p>Carga activa y equilibrio entre servicios intensos y ligeros</p>
         </div>
         <span className="jac-count">{equipo.length} especialistas</span>
       </div>
@@ -194,6 +188,7 @@ function CapacidadEquipo({
                   {c.activos} {c.activos === 1 ? 'activo' : 'activos'} ·{' '}
                   {c.express} Express · {c.enRiesgo} en riesgo
                 </p>
+                <RecentWorkload history={c.rotacionCarga} compact />
                 <div className="jac-person-bottom">
                   <div
                     className="jac-load-track"
@@ -232,6 +227,7 @@ function CapacidadEquipo({
             ))}
           </ul>
           {!persona.servicios.length && <p>Sin proyectos activos asignados.</p>}
+          <RecentWorkload history={persona.rotacionCarga} />
         </div>
       )}
     </section>

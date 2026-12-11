@@ -7,7 +7,17 @@ import { users,securityEvents } from '../db/schema/index.js';
 import { verifyPassword } from '../helpers/password.js';
 import { createSession, destroySession } from '../helpers/session.js';
 import { parseOrReply } from '../helpers/validate.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
+
+const avatarSchema = z.string().max(350_000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/).refine(value => {
+  const [header, data] = value.split(',');
+  if (!header || !data) return false;
+  const bytes = Buffer.from(data!, 'base64');
+  if (header!.includes('/png')) return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  if (header!.includes('/jpeg')) return bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
+  return bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+}, 'La foto debe ser una imagen PNG, JPG o WebP válida.');
+const profileSchema = z.object({ nombre: z.string().trim().min(2).max(100), avatarUrl: avatarSchema.nullable().optional() }).strict();
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -44,7 +54,7 @@ export async function authRoutes(app: FastifyInstance) {
     setSessionCookie(reply, token);
 
     return reply.send({
-      user: { id: user.id, email: user.email, nombre: user.nombre, rol: user.rol },
+      user: { id: user.id, email: user.email, nombre: user.nombre, rol: user.rol, avatarUrl: user.avatarUrl },
     });
   });
 
@@ -57,5 +67,14 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.get('/me', { preHandler: requireAuth }, async (request, reply) => {
     return reply.send({ user: request.user });
+  });
+
+  app.patch('/profile', { preHandler: [requireAuth, requireRole('comercial', 'rrpp', 'jefe_area')] }, async (request, reply) => {
+    const body = parseOrReply(profileSchema, request.body, reply);
+    if (!body) return;
+    const [updated] = await db.update(users).set({ nombre: body.nombre,
+      ...(body.avatarUrl !== undefined ? { avatarUrl: body.avatarUrl } : {}), updatedAt: new Date(),
+    }).where(eq(users.id, request.user!.id)).returning({ nombre: users.nombre, avatarUrl: users.avatarUrl });
+    return reply.send({ user: { ...request.user!, ...updated } });
   });
 }

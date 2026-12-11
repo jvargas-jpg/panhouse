@@ -14,8 +14,9 @@ export function CrmSidebarLayout({ nav, children, overlays, contentMaxWidth = 'm
   contentMaxWidth?: string; contexto?: 'app' | 'fullscreen'; contentClassName?: string;
   shellClassName?: string;
 }) {
-  const { open, setOpen, setAvailable } = useShellNavigation();
+  const { open, setOpen, setAvailable, integrated } = useShellNavigation();
   useEffect(() => { setAvailable(true); return () => setAvailable(false); }, [setAvailable]);
+  if (integrated) return <><div className={`ph-content mx-auto w-full ${contentMaxWidth} ${contentClassName}`}>{children}</div>{overlays}</>;
   const navigation = <div className="ph-sidebar-navigation">{nav}</div>;
   return <div className={`ph-shell ${contexto === 'fullscreen' ? 'h-full w-full' : 'ml-[calc(-50vw+50%)] mr-[calc(-50vw+50%)] w-screen -my-6 h-[calc(100%+3rem)]'} flex overflow-hidden ${shellClassName}`}>
     <aside className="ph-sidebar"><div className="ph-brand"><PanhouseLogo /></div>{navigation}<BrandFooter /></aside>

@@ -1,134 +1,80 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useMe } from '../auth/useAuth';
 import type { Notificacion } from '../types/api';
 import { fetchNotificaciones, marcarNotificacionLeida } from './notificacionesApi';
+import { notificationAction, notificationDateGroup, notificationPresentation, notificationTarget, notificationTime, type NotificationKind } from './notificationPresentation';
+import './notifications.css';
 
-// Sin WebSockets todavía — refetchInterval simula tiempo real con
-// polling. 30s: frecuente para no sentirse desactualizado, sin
-// convertirse en una petición por segundo entre todo el equipo logueado.
-const INTERVALO_REFETCH_MS = 30_000;
-
-function formatearFechaHora(fecha: string): string {
-  return new Date(fecha).toLocaleString('es', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+function NotificationIcon({ kind }: { kind: NotificationKind | 'bell' | 'check' | 'close' | 'arrow' | 'refresh' }) {
+  const paths = {
+    contract: 'M14 3H5v18h14V8Zm0 0v5h5M8 12h8M8 16h5', payment: 'M3 8h18M5 16h4M3 4h18v16H3Z',
+    review: 'M4 4h16v13H9l-5 4Zm4 5h8m-8 4h5', assignment: 'M15 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8m8 0a4 4 0 0 1 0 8m4 10v-2a4 4 0 0 0-3-4',
+    approval: 'm5 12 4 4L19 6', project: 'M3 7V5h6l2 2h10v13H3Zm0 0h8', update: 'M12 8v5m0 3v.1m9-4a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
+    bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0', check: 'm5 12 4 4L19 6', close: 'm6 6 12 12M6 18 18 6', arrow: 'M5 12h14m-6-6 6 6-6 6', refresh: 'M20 7v5h-5M4 17v-5h5m-5 0a8 8 0 0 1 14-5l2 5M4 12l2 5a8 8 0 0 0 14-5',
+  };
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={paths[kind]} /></svg>;
 }
 
-function ItemNotificacion({ notificacion, onClick }: { notificacion: Notificacion; onClick: (notificacion: Notificacion) => void }) {
-  return (
-    <button
-      type="button"
-      onClick={() => onClick(notificacion)}
-      className={`flex w-full items-start gap-3 border-b border-gray-50 px-4 py-3 text-left transition-colors last:border-0 hover:bg-gray-50 ${
-        notificacion.leido ? '' : 'bg-dorado/5'
-      }`}
-    >
-      <span
-        className={`mt-1.5 h-2 w-2 flex-shrink-0 rounded-full ${notificacion.leido ? 'bg-transparent' : 'bg-dorado'}`}
-        aria-hidden="true"
-      />
-      <div className="min-w-0">
-        <p className={`text-sm leading-snug ${notificacion.leido ? 'text-gray-600' : 'font-medium text-gray-900'}`}>
-          {notificacion.mensaje}
-        </p>
-        <p className="mt-0.5 text-xs text-gray-400">{formatearFechaHora(notificacion.createdAt)}</p>
-      </div>
-    </button>
-  );
-}
-
-// Campana global del layout (TopBar.tsx) — visible para cualquier rol
-// autenticado: rolDestino es texto libre del lado del backend, no está
-// atado a jefe_area (el único disparador de hoy), así que restringir el
-// ícono por rol acá adelantaría una regla que el modelo de datos no
-// impone. Reemplaza el ícono estático que ya existía en TopBar.tsx
-// (punto rojo fijo, sin datos ni clic) por uno real.
-export function NotificacionesCampana() {
-  const {data:user}=useMe();
-  const [abierto, setAbierto] = useState(false);
+export function NotificacionesCampana({ variant }: { variant?: 'commercial' } = {}) {
+  const { data: user } = useMe();
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState<'all' | 'unread'>('all');
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const location = useLocation();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-
-  const notificacionesQuery = useQuery({
-    queryKey: ['notificaciones',user?.id],
-    queryFn: fetchNotificaciones,
-    enabled:!!user?.id,
-    refetchInterval: INTERVALO_REFETCH_MS,
-  });
-
-  const mutacionLeer = useMutation({
-    mutationFn: (id: string) => marcarNotificacionLeida(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
-    },
-  });
-
-  const notificaciones = notificacionesQuery.data?.notificaciones ?? [];
-  const hayNoLeidas = notificaciones.some((notificacion) => !notificacion.leido);
-
-  function handleClickNotificacion(notificacion: Notificacion) {
-    if (!notificacion.leido) {
-      mutacionLeer.mutate(notificacion.id);
-    }
-    setAbierto(false);
-    if (notificacion.targetPath?.startsWith('/?')) {
-      navigate(notificacion.targetPath);
-    } else if (notificacion.decisionId) {
-      navigate(user?.rol==='jefe_area' ? `/?vista=decisiones&decision=${notificacion.decisionId}` : `/decisiones/${notificacion.decisionId}/responder`);
-    } else if(user?.rol==='jefe_edicion') {
-      navigate(notificacion.editorialRequestId?`/?vista=asignaciones&request=${notificacion.editorialRequestId}`:'/?vista=asignaciones&tab=all');
-    } else if(user?.rol==='editor') {
-      navigate(notificacion.proyectoId?'/?vista=mi-trabajo&project='+notificacion.proyectoId:'/?vista=mi-trabajo');
-    } else if (notificacion.proyectoId) {
-      navigate(`/proyectos/${notificacion.proyectoId}`);
-    }
+  const cache = useQueryClient();
+  const key = ['notificaciones', user?.id];
+  const query = useQuery({ queryKey: key, queryFn: fetchNotificaciones, enabled: !!user?.id, refetchInterval: 30_000 });
+  const read = useMutation({ mutationFn: marcarNotificacionLeida, onSuccess: (_data, id) => {
+    cache.setQueryData<{ notificaciones: Notificacion[] }>(key, previous => previous ? { notificaciones: previous.notificaciones.map(n => n.id === id ? { ...n, leido: true } : n) } : previous);
+    void cache.invalidateQueries({ queryKey: ['notificaciones'] });
+  } });
+  function close() { setOpen(false); trigger.current?.focus(); }
+  useEffect(() => { setOpen(false); }, [location.pathname, location.search]);
+  useEffect(() => {
+    if (!open) return;
+    panel.current?.focus();
+    function escape(event: KeyboardEvent) { if (event.key === 'Escape') { setOpen(false); trigger.current?.focus(); } }
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [open]);
+  const notifications = query.data?.notificaciones ?? [];
+  const unread = notifications.filter(n => !n.leido).length;
+  const visible = filter === 'unread' ? notifications.filter(n => !n.leido) : notifications;
+  const groups = (['Hoy', 'Ayer', 'Anteriores'] as const).map(label => ({ label, items: visible.filter(n => notificationDateGroup(n.createdAt) === label) })).filter(g => g.items.length);
+  function visit(notification: Notificacion) {
+    const target = notificationTarget(notification, user?.rol);
+    if (!target) return;
+    if (!notification.leido) read.mutate(notification.id);
+    setOpen(false); navigate(target);
   }
-
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        title="Notificaciones"
-        onClick={() => setAbierto((valor) => !valor)}
-        className="relative rounded-md p-2 text-tinta/60 transition hover:bg-tinta/5 hover:text-tinta"
-      >
-        <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
-          />
-        </svg>
-        {hayNoLeidas && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-red-500" />}
-      </button>
-
-      {abierto && (
-        <>
-          {/* Backdrop transparente: clic afuera cierra el desplegable, sin
-              un hook de "click outside" aparte. */}
-          <div className="fixed inset-0 z-40" onClick={() => setAbierto(false)} />
-
-          <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl">
-            <div className="border-b border-gray-100 px-4 py-3">
-              <h3 className="text-sm font-semibold text-gray-900">Notificaciones</h3>
+  return <div className={'nf-root relative' + (variant === 'commercial' ? ' cw-notifications' : '')}>
+    <button type="button" className="nf-trigger" title="Notificaciones" aria-label="Notificaciones" aria-expanded={open} aria-controls={panelId} ref={trigger} onClick={() => { if (open) close(); else { setFilter('all'); read.reset(); setOpen(true); } }}>
+      <NotificationIcon kind="bell" />{unread > 0 && <span className="nf-badge" aria-label={`${unread} sin leer`}>{unread > 99 ? '99+' : unread}</span>}
+    </button>
+    {open && <><div className="nf-backdrop" onClick={close} /><div className="notification-panel nf-panel" id={panelId} role="dialog" aria-label="Notificaciones" tabIndex={-1} ref={panel}>
+      <header className="nf-header"><span className="nf-header-icon"><NotificationIcon kind="bell" /></span><div><span className="nf-kicker">AL DÍA CON TU EQUIPO</span><h2>Notificaciones</h2><p>{query.isLoading ? 'Consultando tu actividad…' : query.isError ? 'Actividad no disponible' : unread ? `${unread} ${unread === 1 ? 'novedad sin leer' : 'novedades sin leer'}` : 'Todo leído. Tu actividad sigue aquí.'}</p></div><button type="button" className="nf-icon-button" aria-label="Cerrar notificaciones" onClick={close}><NotificationIcon kind="close" /></button></header>
+      <div className="nf-toolbar"><div className="nf-filters" role="group" aria-label="Filtrar notificaciones"><button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>Todas <span>{notifications.length}</span></button><button type="button" aria-pressed={filter === 'unread'} onClick={() => setFilter('unread')}>Sin leer <span>{unread}</span></button></div><button type="button" className="nf-icon-button" aria-label="Actualizar notificaciones" title="Actualizar" disabled={query.isFetching} onClick={() => { void query.refetch(); }}><NotificationIcon kind="refresh" /></button></div>
+      {read.isError && <p className="nf-error nf-read-error" role="alert">No pudimos marcar el aviso como leído. Inténtalo de nuevo.</p>}
+      <div className="nf-list">
+        {query.isLoading && <div className="nf-loading" role="status" aria-label="Cargando notificaciones"><i /><i /><i /></div>}
+        {query.isError && <div className="nf-empty" role="alert"><span><NotificationIcon kind="refresh" /></span><h3>No pudimos cargar tu actividad</h3><p>Puedes volver a intentarlo en un momento.</p><button className="nf-action" type="button" onClick={() => { void query.refetch(); }}>Reintentar <NotificationIcon kind="arrow" /></button></div>}
+        {!query.isLoading && !query.isError && !visible.length && <div className="nf-empty"><span><NotificationIcon kind={filter === 'unread' ? 'check' : 'bell'} /></span><h3>{filter === 'unread' ? 'Estás al día' : 'Aquí empieza tu actividad'}</h3><p>{filter === 'unread' ? 'Ya revisaste todos tus avisos. Puedes consultarlos en Todas.' : 'Los cambios y novedades de tus proyectos aparecerán en este espacio.'}</p></div>}
+        {!query.isLoading && !query.isError && groups.map(group => <section className="nf-group" aria-label={group.label} key={group.label}><h3>{group.label}<span>{group.items.length}</span></h3>{group.items.map(n => {
+          const presentation = notificationPresentation(n), target = notificationTarget(n, user?.rol);
+          return <article className={`nf-item nf-kind-${presentation.kind}${n.leido ? ' nf-read' : ' nf-unread'}`} key={n.id}>
+            <span className="nf-item-icon"><NotificationIcon kind={presentation.kind} /></span><div className="nf-item-content"><div className="nf-item-meta"><span className="nf-category">{presentation.label}</span><time dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString('es-VE', { timeZone: 'America/Caracas' })}>{notificationTime(n.createdAt)}</time>{!n.leido && <span className="nf-unread-dot" aria-label="Sin leer" />}</div><h4>{presentation.title}</h4><p className="nf-message">{n.mensaje}</p>
+              {n.proyecto && <div className="nf-project"><strong>{n.proyecto.titulo || n.proyecto.autores}</strong><span>{n.proyecto.codigo}{n.proyecto.titulo && n.proyecto.autores ? ` · ${n.proyecto.autores}` : ''}</span></div>}
+              <div className="nf-item-actions">{target && <button type="button" className="nf-action" onClick={() => visit(n)}>{notificationAction(target)}<NotificationIcon kind="arrow" /></button>}{!n.leido ? <button type="button" className="nf-mark-read" disabled={read.isPending && read.variables === n.id} onClick={() => read.mutate(n.id)}><NotificationIcon kind="check" />{read.isPending && read.variables === n.id ? 'Guardando…' : 'Marcar leída'}</button> : <span className="nf-read-label"><NotificationIcon kind="check" />Leída</span>}</div>
             </div>
-
-            <div className="max-h-96 overflow-y-auto">
-              {notificacionesQuery.isLoading && <p className="px-4 py-6 text-center text-sm text-gray-400">Cargando…</p>}
-              {notificacionesQuery.isError && (
-                <p className="px-4 py-6 text-center text-sm text-red-600">No se pudieron cargar las notificaciones.</p>
-              )}
-              {notificacionesQuery.data && notificaciones.length === 0 && (
-                <p className="px-4 py-6 text-center text-sm text-gray-400">No tienes notificaciones.</p>
-              )}
-              {notificaciones.map((notificacion) => (
-                <ItemNotificacion key={notificacion.id} notificacion={notificacion} onClick={handleClickNotificacion} />
-              ))}
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  );
+          </article>;
+        })}</section>)}
+      </div>
+      <footer className="nf-footer"><span className="nf-live-dot" />Los avisos leídos se conservan en Todas.</footer>
+    </div></>}
+  </div>;
 }

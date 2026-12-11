@@ -1,6 +1,6 @@
 .ji-workspace {
   display: flow-root;
-  color: #13243e;
+  color: var(--ph-ink);
   min-width: 0;
   font-size: 13px;
 }
@@ -25,7 +25,7 @@
   flex-direction: column;
   gap: 5px;
   font-size: 11px;
-  color: #63738d;
+  color: var(--ph-muted);
 }
 .ji-toolbar select {
   min-width: 165px;
@@ -33,7 +33,7 @@
 .ji-scope {
   flex: 1;
   font-size: 12px;
-  color: #63738d;
+  color: var(--ph-muted);
 }
 .ji-actions {
   display: flex;
@@ -45,9 +45,9 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 1px solid #dfe3e9;
+  border: 1px solid var(--ph-line);
   background: var(--ph-surface);
-  color: #152640;
+  color: var(--ph-ink);
   border-radius: 7px;
   padding: 10px 14px;
   font-weight: 600;
@@ -60,16 +60,16 @@
   height: 16px;
 }
 .ji-button.gold {
-  background: #c9a04a;
-  border-color: #c9a04a;
-  color: #17253b;
+  background: var(--ph-gold);
+  border-color: var(--ph-gold-text);
+  color: var(--ph-on-accent);
 }
 .ji-button:disabled {
   opacity: 0.5;
   cursor: default;
 }
 .ji-workspace :is(button, a, input, select):focus-visible {
-  outline: 2px solid #b99032;
+  outline: 2px solid var(--ph-gold-text);
   outline-offset: 3px;
 }
 .ji-filters {
@@ -84,14 +84,14 @@
   flex-direction: column;
   min-width: 0;
   font-size: 11px;
-  color: #63738d;
+  color: var(--ph-muted);
   gap: 5px;
 }
 .ji-workspace :is(input, select) {
-  border: 1px solid #dce3ed;
+  border: 1px solid var(--ph-line);
   background: var(--ph-surface);
   border-radius: 7px;
-  color: #162840;
+  color: var(--ph-ink);
   height: 35px;
   font-size: 12px;
   padding: 6px 10px;
@@ -100,32 +100,32 @@
 }
 .ji-clear {
   padding: 8px 4px;
-  color: #315e8e;
+  color: var(--ph-ink);
   font-size: 12px;
 }
 .ji-tabs {
   display: flex;
   gap: 7px;
-  border-bottom: 1px solid #e0e5ed;
+  border-bottom: 1px solid var(--ph-line);
   margin-bottom: 16px;
 }
 .ji-tabs button {
   padding: 10px 18px;
-  color: #4a5e7a;
+  color: var(--ph-muted);
   font-size: 13px;
   border-bottom: 2px solid transparent;
 }
 .ji-tabs button[aria-current] {
-  color: #17253b;
-  background: #f3ecd9;
-  border-bottom-color: #bd953b;
+  color: var(--ph-ink);
+  background: var(--ph-gold-soft);
+  border-bottom-color: var(--ph-gold-text);
   border-radius: 7px 7px 0 0;
   font-weight: 600;
 }
 .ji-card {
   min-width: 0;
   background: var(--ph-surface);
-  border: 1px solid #e5e9ef;
+  border: 1px solid var(--ph-line);
   border-radius: 11px;
   padding: 16px;
   box-shadow: 0 2px 8px #14263d03;
@@ -141,10 +141,10 @@
   font-size: 15px;
   line-height: 1.35;
   font-weight: 650;
-  color: #122441;
+  color: var(--ph-ink);
 }
 .ji-card-head p {
-  color: #65768f;
+  color: var(--ph-muted);
   font-size: 11px;
   margin-top: 4px;
   line-height: 1.5;
@@ -169,8 +169,8 @@
   border-radius: 12px;
   width: 38px;
   height: 40px;
-  color: #244b77;
-  background: #edf3f8;
+  color: var(--ph-ink);
+  background: var(--ph-info-bg);
 }
 .ji-kpi-icon svg {
   width: 20px;
@@ -180,7 +180,7 @@
   font-size: 25px;
   line-height: 1;
   font-weight: 650;
-  color: #12213a;
+  color: var(--ph-ink);
 }
 .ji-kpi h2 {
   font-size: 11px;
@@ -189,21 +189,21 @@
   font-weight: 500;
 }
 .ji-kpi p {
-  color: #738199;
+  color: var(--ph-muted);
   font-size: 10px;
   line-height: 1.45;
 }
 .ji-kpi.risk .ji-kpi-icon {
-  color: #c5444c;
-  background: #fcf0f1;
+  color: var(--ph-danger);
+  background: var(--ph-danger-bg);
 }
 .ji-kpi.gold .ji-kpi-icon {
-  color: #a57820;
-  background: #fbf5e7;
+  color: var(--ph-gold-text);
+  background: var(--ph-gold-soft);
 }
 .ji-kpi.success .ji-kpi-icon {
   color: var(--ph-success);
-  background: #edf8f2;
+  background: var(--ph-success-bg);
 }
 .ji-overview-grid {
   display: grid;
@@ -224,7 +224,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  color: #58708a;
+  color: var(--ph-muted);
   font-size: 10px;
   min-height: 18px;
   margin-bottom: 4px;
@@ -244,19 +244,19 @@
   flex: none;
   gap: 2px;
   border-radius: 15px;
-  background: #f1f3f6;
+  background: var(--ph-bg);
   padding: 2px;
 }
 .ji-segmented button {
   border-radius: 13px;
   padding: 5px 8px;
   font-size: 10px;
-  color: #5e708b;
+  color: var(--ph-muted);
   white-space: nowrap;
 }
 .ji-segmented button[aria-pressed='true'] {
-  background: #e1ebf7;
-  color: #244b77;
+  background: var(--ph-info-bg);
+  color: var(--ph-ink);
   font-weight: 600;
 }
 .ji-period-stats {
@@ -265,12 +265,12 @@
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
-  background: #f6f8fb;
+  background: var(--ph-info-bg);
   border-radius: 7px;
   padding: 9px 10px;
   margin-top: 7px;
   font-size: 10px;
-  color: #667790;
+  color: var(--ph-muted);
 }
 .ji-period-stats > span:first-child {
   width: 100%;
@@ -281,14 +281,14 @@
 }
 .ji-period-stats strong {
   font-size: 17px;
-  color: #244b77;
+  color: var(--ph-ink);
 }
 .ji-period-stats small {
   font-size: 10px;
   font-weight: 400;
 }
 .ji-period-stats b {
-  color: #244b77;
+  color: var(--ph-ink);
   font-size: 15px;
   margin-left: 6px;
 }
@@ -319,7 +319,7 @@
 }
 .ji-donut-center span {
   font-size: 11px;
-  color: #6d7e95;
+  color: var(--ph-muted);
 }
 .ji-distribution-legend {
   flex: 1;
@@ -344,11 +344,11 @@
   font-size: 11px;
 }
 .ji-distribution-legend small {
-  color: #8290a2;
+  color: var(--ph-muted);
   font-weight: 400;
 }
 .ji-empty {
-  color: #73829a;
+  color: var(--ph-muted);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -385,7 +385,7 @@
   height: 14px;
   left: 10px;
   top: 10px;
-  color: #8b9bb0;
+  color: var(--ph-subtle);
 }
 .ji-team-search input {
   padding-left: 32px;
@@ -415,8 +415,8 @@
   font-size: 11px;
 }
 .ji-table thead {
-  background: #f4f6f8;
-  color: #435774;
+  background: var(--ph-info-bg);
+  color: var(--ph-muted);
 }
 .ji-table th,
 .ji-table td {
@@ -440,7 +440,7 @@
   padding-left: 10px;
 }
 .ji-team-table .selected {
-  background: #f7efdc;
+  background: var(--ph-gold-soft);
 }
 .ji-person {
   display: flex;
@@ -459,7 +459,7 @@
 .ji-person small {
   display: block;
   font-size: 9px;
-  color: #7889a2;
+  color: var(--ph-muted);
 }
 .ji-avatar {
   display: grid;
@@ -467,8 +467,8 @@
   width: 27px;
   height: 27px;
   border-radius: 50%;
-  background: #e8eef5;
-  color: #31506c;
+  background: var(--ph-info-bg);
+  color: var(--ph-muted);
   font-size: 10px;
   font-weight: 600;
   flex: none;
@@ -482,10 +482,10 @@
   min-width: 20px;
   min-height: 28px;
   font-size: 20px;
-  color: #5e7897;
+  color: var(--ph-muted);
 }
 .ji-person-detail {
-  border: 1px solid #e5e9ef;
+  border: 1px solid var(--ph-line);
   border-radius: 9px;
   padding: 13px;
   min-width: 0;
@@ -502,12 +502,12 @@
   font-weight: 600;
 }
 .ji-person-detail header p {
-  color: #64758c;
+  color: var(--ph-muted);
   font-size: 11px;
   margin-top: 2px;
 }
 .ji-text-link {
-  color: #356b9e;
+  color: var(--ph-info);
   font-size: 11px;
   margin-left: auto;
   white-space: nowrap;
@@ -519,7 +519,7 @@
   margin-bottom: 14px;
 }
 .ji-person-stats div {
-  border: 1px solid #e9edf3;
+  border: 1px solid var(--ph-line);
   border-radius: 7px;
   padding: 9px 7px;
 }
@@ -529,13 +529,13 @@
 }
 .ji-person-stats span {
   font-size: 9px;
-  color: #677b96;
+  color: var(--ph-muted);
   display: block;
   margin-top: 3px;
   line-height: 1.5;
 }
 .ji-detail-tabs {
-  border-bottom: 1px solid #e4e8ef;
+  border-bottom: 1px solid var(--ph-line);
   display: flex;
   gap: 8px;
   margin-bottom: 10px;
@@ -546,8 +546,8 @@
   border-bottom: 2px solid transparent;
 }
 .ji-detail-tabs button[aria-selected='true'] {
-  background: #f5ecd6;
-  border-bottom-color: #bd953b;
+  background: var(--ph-gold-soft);
+  border-bottom-color: var(--ph-gold-text);
   border-radius: 6px 6px 0 0;
 }
 .ji-detail-table th:first-child {
@@ -556,15 +556,15 @@
 .ji-detail-table small {
   display: block;
   font-size: 9px;
-  color: #798ba3;
+  color: var(--ph-muted);
   margin-top: 3px;
 }
 .ji-detail-table th a {
-  color: #183453;
+  color: var(--ph-ink);
   font-size: 11px;
 }
 .ji-detail-table td {
-  color: #4f6786;
+  color: var(--ph-muted);
   font-size: 10px;
 }
 .ji-status {
@@ -584,13 +584,13 @@
   background: #c84850;
 }
 .ji-blue {
-  color: #246ab5 !important;
+  color: var(--ph-info) !important;
 }
 .ji-risk {
-  color: #c13d48 !important;
+  color: var(--ph-danger) !important;
 }
 .ji-green {
-  color: #167754;
+  color: var(--ph-success);
 }
 .ji-detail-pagination {
   display: flex;
@@ -598,7 +598,7 @@
   justify-content: space-between;
   gap: 8px;
   font-size: 10px;
-  color: #72849b;
+  color: var(--ph-muted);
   margin-top: 12px;
 }
 .ji-detail-pagination div {
@@ -607,23 +607,23 @@
   gap: 10px;
 }
 .ji-detail-pagination button {
-  border: 1px solid #e3e8f0;
+  border: 1px solid var(--ph-line);
   border-radius: 5px;
   width: 25px;
   height: 25px;
-  color: #304f72;
+  color: var(--ph-muted);
 }
 .ji-detail-pagination button:disabled {
   opacity: 0.4;
 }
 .ji-note {
   font-size: 10px;
-  color: #7788a0;
+  color: var(--ph-muted);
   margin-top: 11px;
   line-height: 1.6;
 }
 .ji-note a {
-  color: #2d648d;
+  color: var(--ph-ink);
 }
 .ji-load-ranking {
   display: flex;
@@ -646,7 +646,7 @@
 .ji-load-ranking div {
   height: 9px;
   border-radius: 4px;
-  background: #eef2f7;
+  background: var(--ph-info-bg);
   overflow: hidden;
 }
 .ji-load-ranking i {
@@ -660,7 +660,7 @@
   text-align: right;
 }
 .ji-load-ranking small {
-  color: #7788a0;
+  color: var(--ph-muted);
   font-weight: 400;
   font-size: 10px;
 }
@@ -674,10 +674,10 @@
 .ji-sla-summary > div strong {
   font-size: 35px;
   line-height: 1.3;
-  color: #244b77;
+  color: var(--ph-ink);
 }
 .ji-sla-summary > div p {
-  color: #667c96;
+  color: var(--ph-muted);
   font-size: 11px;
   margin-top: 5px;
 }
@@ -693,7 +693,7 @@
   font-size: 11px;
 }
 .ji-sla-summary dt {
-  color: #68809b;
+  color: var(--ph-muted);
 }
 .ji-sla-summary dd {
   font-weight: 600;
@@ -702,7 +702,7 @@
   grid-column: 1/-1;
 }
 .ji-source-note {
-  color: #72849b;
+  color: var(--ph-muted);
   font-size: 11px;
   line-height: 1.65;
   margin: 20px 0 8px;
@@ -711,18 +711,18 @@
   margin-top: 5px;
 }
 .ji-notice {
-  border: 1px solid #e0e7ef;
+  border: 1px solid var(--ph-line);
   border-radius: 8px;
   padding: 12px 15px;
-  background: #f7f9fc;
-  color: #566d88;
+  background: var(--ph-info-bg);
+  color: var(--ph-muted);
   margin-bottom: 16px;
 }
 .ji-error {
-  border: 1px solid #f0c8cc;
+  border: 1px solid var(--ph-line);
   border-radius: 8px;
-  color: #9f3641;
-  background: #fff5f5;
+  color: var(--ph-danger);
+  background: var(--ph-danger-bg);
   padding: 14px;
   margin: 12px 0;
 }

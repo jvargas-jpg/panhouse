@@ -23,3 +23,8 @@ export function validationWorkIdentity(designType: string, phase: number): Valid
 export function validationWorkLabel(work: ValidationWorkIdentity) {
   return `${work.contextLabel} · ${work.workTypeLabel}`;
 }
+
+export function validationDesignWait(currentVersion: number) {
+  const expectedVersion = `V${currentVersion + 1}`;
+  return { waitingForDesign: true, expectedVersion, status: `Esperando ${expectedVersion} del diseñador` };
+}

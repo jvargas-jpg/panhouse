@@ -18,7 +18,7 @@ describe('Diseño · guía del Especialista y enlace del diseñador',()=>{
   const html=render({...shared,stage:'author_approved',designerContinued:false,reviews:{cover:{number:0,name:'Cubierta',status:'approved',hasFeedbackFile:false},sample:{number:0,name:'Muestra',status:'approved',hasFeedbackFile:false}}});expect(html).toMatch(/class="pg-primary">Continuar →/);expect(html).not.toContain('confirme la continuación');
  });
  it('da una nueva bienvenida al diseñador antes de abrir la tripa completa',()=>{
-  const html=render({...shared,stage:'manuscript_welcome'},true);expect(html).toContain('El Autor aprobó la cubierta y la muestra');expect(html).toContain('Jefatura asignará al Validador en paralelo');expect(html).toContain('Continuar →');expect(html).not.toContain('type="file"');
+  const html=render({...shared,stage:'manuscript_welcome'},true);expect(html).toContain('El Autor aprobó la cubierta y la muestra');expect(html).toContain('Jefatura asignará al Validador.');expect(html).toContain('Continuar →');expect(html).not.toContain('type="file"');
  });
  it('muestra primero la elección del diseñador y reserva los formularios para después',()=>{
   const html=render(ready);expect(html).toContain('Elige al diseñador de este libro');expect(html).toContain('Elegir diseñador y continuar');expect(html).not.toContain('type="file"');expect(html).not.toContain('Copiar enlace');
@@ -41,6 +41,23 @@ describe('Diseño · guía del Especialista y enlace del diseñador',()=>{
  it('habilita la revisión de tripa y la solicitud de Validador en sus pasos correspondientes',()=>{
   const html=render({...shared,stage:'validator_request',specialistContinued:true,reviews:{cover:{number:0,name:'Cubierta',status:'approved',hasFeedbackFile:false},sample:{number:0,name:'Muestra',status:'approved',hasFeedbackFile:false}}});expect(html).toContain('Seguimiento de Diseñador y Validador');expect(html).toContain('Solicitar Validador');
   const designer=render({...shared,stage:'manuscript',manuscript:{number:2,name:'V2 Tripa.pdf',status:'changes_requested',feedback:'Corregir índice',hasFeedbackFile:true}},true);expect(designer).toContain('V3 Tripa');expect(designer).toContain('Descargar tripa con comentarios');expect(designer).not.toContain('Subir y enviar al Autor');
+ });
+ it('el diseñador espera V0 del Validador y luego espera al Autor sin poder subir',()=>{
+  const v0=render({...shared,stage:'manuscript',manuscript:{number:0,name:'Tripa para comentar',status:'pending',hasFeedbackFile:false}},true);expect(v0).toContain('Esperando V0 con comentarios del Validador');expect(v0).not.toContain('type="file"');
+  const author=render({...shared,stage:'manuscript_author',manuscript:{number:2,name:'V2 Tripa.pdf',status:'approved',hasFeedbackFile:false}},true);expect(author).toContain('El Autor está revisando');expect(author).not.toContain('type="file"');
+ });
+ it('los comentarios del Autor esperan al Validador antes de habilitar otra entrega del diseñador',()=>{
+  const data={...shared,stage:'author_feedback' as const,manuscript:{number:2,name:'V2 Tripa.pdf',status:'pending',hasFeedbackFile:false},authorReview:{number:2,name:'V2 Tripa.pdf',status:'changes_requested',hasFeedbackFile:true}};
+  const waiting=render(data,true);expect(waiting).toContain('El Autor envió comentarios al Validador');expect(waiting).not.toContain('type="file"');expect(waiting).not.toContain('Descargar comentarios del Autor');
+  const forwarded=render({...data,manuscript:{...data.manuscript,status:'changes_requested',hasFeedbackFile:true}},true);expect(forwarded).toContain('Descargar tripa con comentarios');expect(forwarded).toContain('V3 Tripa');expect(forwarded.match(/type="file"/g)).toHaveLength(1);
+ });
+ it('solo habilita paquete final al terminar Autor y Revisión Final y muestra las versiones aprobadas',()=>{
+  const files=[{label:'Cubierta aprobada final',name:'V2 Cubierta.pdf'},{label:'Tripa aprobada en Revisión Final',name:'V9 Tripa.pdf'}];
+  const data={...shared,specialistContinued:true,finalReview:{started:true,approved:true},finalPackage:{requested:false,received:false,approvedFiles:files}};
+  const waiting=render({...data,stage:'package_ready'},true);expect(waiting).toContain('En espera de la solicitud del Especialista');expect(waiting).not.toContain('type="file"');
+  const requested=render({...data,stage:'final_package',finalPackage:{...data.finalPackage,requested:true}},true);expect(requested).toContain('Por medio del presente solicitamos');expect(requested).toContain('V2 Cubierta.pdf');expect(requested).toContain('V9 Tripa.pdf');expect(requested).toContain('accept=".zip,application/zip"');
+  const specialist=render({...data,stage:'package_ready'});expect(specialist).toContain('Autor y Revisión Final listos');expect(specialist).toContain('Continuar →');
+  expect(render({...data,stage:'final_package',finalPackage:{...data.finalPackage,requested:true}})).toContain('En espera del diseñador');
  });
  it('el diseñador descarga los cinco archivos y puede subir ambas versiones con nombre automático',()=>{
   const html=render({...shared,designerUrl:null},true);expect(html.match(/>Descargar /g)).toHaveLength(5);expect(html).toContain('V0 Cubierta');expect(html).toContain('V0 Tripa');expect(html.match(/type="file"/g)).toHaveLength(2);expect(html).toContain('Completar y enviar');expect(html).toContain('conservando el formato');expect(html).not.toContain('Copiar enlace');

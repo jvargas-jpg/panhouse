@@ -251,6 +251,7 @@ export async function decideApproval(id:string,input:{decision:'approved'|'chang
     if(actor.rol==='autor')ensure(r.authorId===actor.autorId&&!input.external,'Aprobación no encontrada',404);
     else ensure(input.external&&['especialista','jefe_area'].includes(actor.rol),'La decisión externa requiere evidencia',400);
     ensure(r.status==='pending','Esta decisión ya está registrada');
+    if(r.designReview?.slot==='manuscript'&&input.decision==='changes_requested')ensure(r.designResponse?.feedbackFileName,'Adjunta la tripa con tus comentarios; los comentarios escritos son opcionales',400);
     if(input.editorialResponse?.omitUpload||r.editorialReview?.omitUpload)assertDevelopmentFileOmission();
     ensure(input.decision!=='changes_requested'||input.editorialResponse?.omitUpload||input.feedback?.trim()||r.editorialReview?.kind==='titles'||input.editorialResponse?.feedbackFile,'Explica los cambios solicitados',400);
     if(r.editorialReview){

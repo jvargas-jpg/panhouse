@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ProjectModal } from '../../autores/ProjectModal';
 import { Toast } from '../../autores/Toast';
 import { eliminarProyecto } from '../../jefatura/jefaturaApi';
@@ -18,7 +19,14 @@ export function CommercialProjectsView() {
   const activos = useQuery({ queryKey: ['proyectos', 'activos'], queryFn: fetchProyectosActivos });
   const metricas = useQuery({ queryKey: ['metricas', 'comercial'], queryFn: fetchMetricasComercial });
   const [busqueda, setBusqueda] = useState('');
-  const [filtro, setFiltro] = useState<ProjectsFilter>('todos');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedFilter = searchParams.get('estado');
+  const filtro: ProjectsFilter = requestedFilter === 'pendientes' || requestedFilter === 'listos' || requestedFilter === 'enviados' ? requestedFilter : 'todos';
+  function setFiltro(nextFilter: ProjectsFilter) {
+    const next = new URLSearchParams(searchParams);
+    if (nextFilter === 'todos') next.delete('estado'); else next.set('estado', nextFilter);
+    setSearchParams(next, { replace: true });
+  }
   const [orden, setOrden] = useState<ProjectsOrder>('original');
   const [modal, setModal] = useState(false);
   const [edicion, setEdicion] = useState<ProyectoPendienteSeccion1 | null>(null);

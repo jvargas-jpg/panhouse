@@ -15,3 +15,7 @@ export function login(email: string, password: string) {
 export function logout() {
   return apiFetch<{ ok: true }>('/auth/logout', { method: 'POST' });
 }
+
+export function updateProfile(profile: { nombre: string; avatarUrl: string | null }) {
+  return apiFetch<{ user: Usuario }>('/auth/profile', { method: 'PATCH', body: JSON.stringify(profile) });
+}

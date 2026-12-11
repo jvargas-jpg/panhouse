@@ -55,7 +55,7 @@ function SectionCard({title,count,empty,children}:{title:string;count?:number;em
 }
 export function OperationHomeContent({data}:{data:OperationHome}) {
  const chief=data.role==='jefe_area';
- return <div className="flex flex-col gap-6">
+ return <div className={'flex flex-col gap-6' + (chief ? ' jefatura-home' : '')}>
   <PageHeader eyebrow={(chief?'Jefatura':'Especialista')+' · Inicio'} title={chief?'¿Dónde debo intervenir?':'Tu operación editorial'} description={chief?'Atiende las asignaciones y decisiones que permiten avanzar al equipo.':'Lo que puedes resolver hoy y las respuestas que estás esperando.'}/>
   {!chief&&<div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
    <MetricCard icon={<RrppIcon nombre="proyectos"/>} label="Proyectos activos" value={data.summary.active}/>
