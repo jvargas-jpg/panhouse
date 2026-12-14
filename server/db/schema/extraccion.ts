@@ -12,7 +12,7 @@ export const reunionesExtraccion = pgTable('reuniones_extraccion', {
   id: uuid('id').primaryKey().defaultRandom(),
   proyectoId: uuid('proyecto_id').notNull().references(() => proyectos.id, { onDelete: 'cascade' }),
   numero: integer('numero').notNull(),
-  tipo: text('tipo').$type<'capitulo' | 'estructura'>().notNull().default('capitulo'),
+  tipo: text('tipo').$type<'capitulo' | 'estructura' | 'operativa'>().notNull().default('capitulo'),
   // "fecha" queda sin usar (reemplazada por fecha_hora, que combina fecha y
   // hora); no se elimina la columna para no depender del generador
   // interactivo de drizzle-kit por un cambio de nombre/tipo.

@@ -10,7 +10,7 @@ export function ProjectPlanningSummary({planning:p,compact=false}:{planning:Plan
 }
 
 /** Only presents the backend's chosen segment; no deadline arithmetic in React. */
-export function StageTiming({activity:a}:{activity:PlanningActivity|null}){
+export function StageTiming({activity:a,compact=false}:{activity:PlanningActivity|null;compact?:boolean}){
  if(!a)return null;
  const tone=a.activityGap===null?'neutral':a.isLate?'late':'normal';
  let message=a.message;
@@ -18,6 +18,7 @@ export function StageTiming({activity:a}:{activity:PlanningActivity|null}){
   if(a.state==='completed')message='Finalizada · sin tiempo registrado';
   else if(a.state==='future'||!a.startedAt)message='Pendiente de inicio';
  }
+ if(compact)return <details className={'stage-timing-inline stage-timing-inline-'+tone} aria-label="Tiempo de la etapa"><summary><span className="planning-dot" aria-hidden="true"/>{message}<span className="timing-disclosure" aria-hidden="true">⌄</span></summary><div><strong>{a.label}</strong>{a.plannedDuration!=null&&<span>Plazo: {a.plannedLabel}</span>}{a.elapsedLabel&&<span>{a.elapsedLabel}</span>}</div></details>;
  return <div className={'stage-timing stage-timing-'+tone} role="status" aria-label="Tiempo de la etapa">
   <span className="stage-timing-mark" aria-hidden="true">{tone==='late'?'!':tone==='normal'?'✓':'◷'}</span>
   <div><span className="stage-timing-label">{a?.label??'Tiempo de esta etapa'}</span><strong>{message}</strong></div>

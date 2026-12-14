@@ -16,6 +16,8 @@ import {allowEarlyMeetingCompletion} from './meetingCompletionPolicy.js';
 import {editorialDriveUrl,readEditorialDriveSource} from './editorialFileSource.js';
 import {privateMediaStream,removePrivateMedia,savePrivateMedia} from './privateMedia.js';
 import type {Readable} from 'node:stream';
+import {crudoChapterContext,welcomeMeeting} from './crudoChapters.js';
+import {assertEditorialOwner} from './editorialAssets.js';
 
 const sesion = z.object({
   fechaHora: z.string().datetime({ offset: true }),
@@ -30,6 +32,25 @@ export const editarSesionExtraccionSchema = sesion.partial().strict().refine(dat
 export async function listarReunionesExtraccion(proyectoId: string) {
   return db.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId, proyectoId)).orderBy(asc(sql`case when ${reunionesExtraccion.tipo}='estructura' then 0 else 1 end`), asc(reunionesExtraccion.numero));
 }
+export const welcomeMeetingSchema=sesion.extend({meetUrl:z.string().url().max(500).refine(s=>/^https:\/\/meet\.google\.com\/[a-zA-Z0-9-]+$/.test(s),'Pega un enlace de Google Meet')}).strict();
+export async function scheduleEditorialWelcome(projectId:string,input:z.infer<typeof welcomeMeetingSchema>,actor:AuthenticatedUser){
+ input=welcomeMeetingSchema.parse(input);
+ if(actor.rol!=='especialista')throw new ErrorFichaViva(403,'La bienvenida la programa el Especialista asignado');
+ return db.transaction(async tx=>{
+  const p=await verificarAccesoFichaViva(projectId,actor,tx);
+  await tx.select({id:proyectos.id}).from(proyectos).where(eq(proyectos.id,projectId)).for('update');
+  if(!['en_proceso','retrasado'].includes(p.estado))throw new ErrorFichaViva(409,'El proyecto está cerrado o en pausa');
+  if(!(await crudoChapterContext(projectId,tx)).applies)throw new ErrorFichaViva(400,'Esta bienvenida corresponde a Crudo Capítulo');
+  if(!p.editorId)throw new ErrorFichaViva(409,'Jefatura debe asignar primero un Editor');
+  if(new Date(input.fechaHora)<=new Date())throw new ErrorFichaViva(400,'Programa una fecha y hora futuras');
+  if(await welcomeMeeting(projectId,tx))throw new ErrorFichaViva(409,'La bienvenida ya está programada. Los cambios los acuerdan el Autor y el Editor');
+  const [meeting]=await tx.insert(reunionesExtraccion).values({proyectoId:projectId,tipo:'operativa',numero:1,fechaHora:new Date(input.fechaHora),duracionMinutos:input.duracionMinutos,meetUrl:input.meetUrl}).returning();
+  await authorNotice(tx,p.autorId,projectId,'Tu bienvenida operativa con el Editor ya tiene fecha y enlace de Meet.','/autor/proyectos/'+projectId,'editorial-welcome:'+meeting!.id);
+  await tx.insert(notificaciones).values({proyectoId:projectId,rolDestino:'editor',usuarioDestinoId:p.editorId,mensaje:'El Especialista programó tu bienvenida operativa con el Autor.',targetPath:`/?vista=mi-trabajo&guideProject=${projectId}`});
+  await registrarEvento(tx,{actorId:actor.id,accion:'BIENVENIDA_EDITORIAL_PROGRAMADA',entityType:'proyecto',entityId:projectId,proyectoId:projectId,detalles:{reunionId:meeting!.id,participants:['autor','editor'],meetUrl:input.meetUrl}});
+  return welcomeMeeting(projectId,tx);
+ });
+}
 
 export async function editarSesionExtraccion(proyectoId: string, reunionId: string, input: z.infer<typeof editarSesionExtraccionSchema>, actor: ActorFicha) {
   if (actor.rol !== 'especialista') throw new ErrorFichaViva(403, 'El cronograma de extracción corresponde al Especialista asignado');
@@ -38,6 +59,7 @@ export async function editarSesionExtraccion(proyectoId: string, reunionId: stri
     if (['culminado', 'retirado'].includes(p.estado)) throw new ErrorFichaViva(409, 'El proyecto está cerrado');
     const [antes] = await tx.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id, reunionId), eq(reunionesExtraccion.proyectoId, proyectoId))).for('update');
     if (!antes) throw new ErrorFichaViva(404, 'Reunión no encontrada en este proyecto');
+    if(antes.tipo==='operativa')throw new ErrorFichaViva(403,'La reprogramación de la bienvenida requiere una propuesta del Autor o Editor y aprobación de la otra persona');
     if (antes.realizada) throw new ErrorFichaViva(409, 'Solo se pueden editar reuniones programadas');
     const fechaHora = input.fechaHora ? new Date(input.fechaHora) : antes.fechaHora;
     const duracionMinutos = input.duracionMinutos ?? antes.duracionMinutos;
@@ -59,6 +81,7 @@ export async function eliminarSesionExtraccion(proyectoId: string, reunionId: st
     await tx.select({id:proyectos.id}).from(proyectos).where(eq(proyectos.id,proyectoId)).for('update');
     const [reunion] = await tx.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id,reunionId),eq(reunionesExtraccion.proyectoId,proyectoId))).for('update');
     if (!reunion) throw new ErrorFichaViva(404, 'Reunión no encontrada en este proyecto');
+    if(reunion.tipo==='operativa')throw new ErrorFichaViva(403,'La bienvenida se conserva; el Autor y Editor pueden acordar una reprogramación');
     if (reunion.realizada || reunion.videoUrl || reunion.notasGeminiUrl) throw new ErrorFichaViva(409, 'Solo se pueden borrar sesiones pendientes sin material registrado');
     if (reunion.tipo === 'capitulo') {
       const capitulos = await tx.select({id:reunionesExtraccion.id}).from(reunionesExtraccion).where(and(eq(reunionesExtraccion.proyectoId,proyectoId),eq(reunionesExtraccion.tipo,'capitulo')));
@@ -79,6 +102,7 @@ export async function programarSesionesExtraccion(id: string, input: z.infer<typ
   return db.transaction(async tx => {
     const p = await verificarAccesoFichaViva(id, actor, tx);
     if (['culminado', 'retirado'].includes(p.estado)) throw new ErrorFichaViva(409, 'El proyecto está cerrado');
+    if((await crudoChapterContext(id,tx)).applies)throw new ErrorFichaViva(400,'Crudo Capítulo usa una bienvenida operativa; no requiere estructura ni extracciones');
     // Serializa la numeración y la reunión opcional por proyecto.
     await tx.select({id:proyectos.id}).from(proyectos).where(eq(proyectos.id,id)).for('update');
     const existentes = await tx.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId, id));
@@ -99,10 +123,12 @@ export async function programarSesionesExtraccion(id: string, input: z.infer<typ
 export async function marcarSesionExtraccionCompletada(proyectoId: string, reunionId: string, actor: ActorFicha) {
   if (actor.rol !== 'editor') throw new ErrorFichaViva(403, 'Esta acción corresponde al Editor asignado');
   return db.transaction(async tx => {
-    await verificarAccesoFichaViva(proyectoId, actor, tx);
+    const p=await verificarAccesoFichaViva(proyectoId, actor, tx);
+    if(['culminado','retirado','pausado','stand_by'].includes(p.estado))throw new ErrorFichaViva(409,'El proyecto está cerrado o en pausa');
     const [reunion] = await tx.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id, reunionId), eq(reunionesExtraccion.proyectoId, proyectoId))).for('update');
     if (!reunion) throw new ErrorFichaViva(404, 'Sesión no encontrada en este proyecto');
     if (reunion.realizada) return reunion;
+    if(reunion.tipo==='operativa'&&!reunion.meetUrl)throw new ErrorFichaViva(409,'La bienvenida necesita el enlace de Meet del Especialista');
     if(reunion.tipo==='capitulo'){
       const [estructura]=await tx.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.proyectoId,proyectoId),eq(reunionesExtraccion.tipo,'estructura')));
       if(estructura){
@@ -263,6 +289,9 @@ export const solicitarCambioSesionSchema = z.object({
   motivo: z.string().trim().max(1000).optional(),
 }).strict();
 async function crearSolicitudCambioSesion(tx: Tx, proyectoId: string, reunionId: string, solicitadoPor: 'editor' | 'autor', solicitadoPorUserId: string, input: z.infer<typeof solicitarCambioSesionSchema>) {
+  const [project]=await tx.select().from(proyectos).where(eq(proyectos.id,proyectoId));
+  if(!project||!['en_proceso','retrasado'].includes(project.estado))throw new ErrorFichaViva(409,'El proyecto está cerrado o en pausa');
+  if(new Date(input.fechaHora)<=new Date())throw new ErrorFichaViva(400,'Propón una fecha y hora futuras');
   const [reunion] = await tx.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id, reunionId), eq(reunionesExtraccion.proyectoId, proyectoId))).for('update');
   if (!reunion) throw new ErrorFichaViva(404, 'Sesión no encontrada en este proyecto');
   if (reunion.realizada) throw new ErrorFichaViva(409, 'Esta sesión ya se realizó');
@@ -280,17 +309,18 @@ export async function editorSolicitaCambioSesion(proyectoId: string, reunionId: 
     await verificarAccesoFichaViva(proyectoId, actor, tx);
     const { reunion, solicitud } = await crearSolicitudCambioSesion(tx, proyectoId, reunionId, 'editor', actor.id, input);
     const [p] = await tx.select({ autorId: proyectos.autorId }).from(proyectos).where(eq(proyectos.id, proyectoId));
-    if (p?.autorId) await authorNotice(tx, p.autorId, proyectoId, 'Tu Editor propuso cambiar la fecha/hora de una sesión de extracción.', '/autor/proyectos/' + proyectoId, 'extraccion-cambio:' + solicitud.id);
+    if (p?.autorId) await authorNotice(tx, p.autorId, proyectoId, reunion.tipo==='operativa'?'Tu Editor propuso reprogramar la bienvenida operativa. Revisa y acepta o rechaza la propuesta.':'Tu Editor propuso cambiar la fecha/hora de una sesión de extracción.', '/autor/proyectos/' + proyectoId, 'extraccion-cambio:' + solicitud.id);
     await registrarEvento(tx, { actorId: actor.id, accion: 'EXTRACCION_CAMBIO_SOLICITADO', entityType: 'proyecto', entityId: proyectoId, proyectoId, detalles: { reunionId, numero: reunion.numero, solicitadoPor: 'editor' } });
     return solicitud;
   });
 }
 export async function autorSolicitaCambioSesion(proyectoId: string, reunionId: string, input: z.infer<typeof solicitarCambioSesionSchema>, actor: AuthenticatedUser) {
+  if(actor.rol!=='autor')throw new ErrorFichaViva(403,'Esta acción corresponde al Autor');
   return db.transaction(async tx => {
     await portalProject(proyectoId, actor, tx);
     const { reunion, solicitud } = await crearSolicitudCambioSesion(tx, proyectoId, reunionId, 'autor', actor.id, input);
     const [p] = await tx.select({ editorId: proyectos.editorId, codigo: proyectos.codigo }).from(proyectos).where(eq(proyectos.id, proyectoId));
-    if (p?.editorId) await tx.insert(notificaciones).values({ proyectoId, rolDestino: 'editor', usuarioDestinoId: p.editorId, mensaje: `El Autor propuso cambiar una sesión de extracción del proyecto #${p.codigo}.`, targetPath: '/?vista=mi-trabajo' });
+    if (p?.editorId) await tx.insert(notificaciones).values({ proyectoId, rolDestino: 'editor', usuarioDestinoId: p.editorId, mensaje: `El Autor propuso cambiar ${reunion.tipo==='operativa'?'la bienvenida operativa':'una sesión de extracción'} del proyecto #${p.codigo}.`, targetPath: '/?vista=mi-trabajo' });
     await registrarEvento(tx, { actorId: actor.id, accion: 'EXTRACCION_CAMBIO_SOLICITADO', entityType: 'proyecto', entityId: proyectoId, proyectoId, detalles: { reunionId, numero: reunion.numero, solicitadoPor: 'autor' } });
     return solicitud;
   });
@@ -301,6 +331,11 @@ async function resolverSolicitudCambio(tx: Tx, proyectoId: string, solicitudId: 
   if (!solicitud) throw new ErrorFichaViva(404, 'Solicitud no encontrada en este proyecto');
   if (solicitud.estado !== 'pendiente') throw new ErrorFichaViva(409, 'Esta solicitud ya fue respondida');
   if (solicitud.solicitadoPor !== esperadoDe) throw new ErrorFichaViva(403, 'Esta solicitud no espera tu respuesta');
+  const [reunion]=await tx.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id,solicitud.reunionId),eq(reunionesExtraccion.proyectoId,proyectoId))).for('update');
+  if(!reunion||reunion.realizada)throw new ErrorFichaViva(409,'La reunión ya terminó o no está disponible');
+  const [project]=await tx.select().from(proyectos).where(eq(proyectos.id,proyectoId));
+  if(!project||!['en_proceso','retrasado'].includes(project.estado))throw new ErrorFichaViva(409,'El proyecto está cerrado o en pausa');
+  if(input.decision==='aceptada'&&solicitud.fechaHoraPropuesta<=new Date())throw new ErrorFichaViva(409,'La fecha propuesta ya pasó; acuerden una nueva fecha');
   await tx.update(reunionExtraccionSolicitudes).set({ estado: input.decision, respondidoEn: new Date(), respondidoPorUserId, respuesta: input.respuesta }).where(eq(reunionExtraccionSolicitudes.id, solicitudId));
   if (input.decision === 'aceptada') await tx.update(reunionesExtraccion).set({ fechaHora: solicitud.fechaHoraPropuesta, duracionMinutos: solicitud.duracionPropuestaMinutos ?? undefined }).where(eq(reunionesExtraccion.id, solicitud.reunionId));
   return solicitud;
@@ -317,6 +352,7 @@ export async function editorRespondeCambioSesion(proyectoId: string, solicitudId
   });
 }
 export async function autorRespondeCambioSesion(proyectoId: string, solicitudId: string, input: z.infer<typeof responderCambioSesionSchema>, actor: AuthenticatedUser) {
+  if(actor.rol!=='autor')throw new ErrorFichaViva(403,'Esta acción corresponde al Autor');
   return db.transaction(async tx => {
     await portalProject(proyectoId, actor, tx);
     const solicitud = await resolverSolicitudCambio(tx, proyectoId, solicitudId, 'editor', actor.id, input);

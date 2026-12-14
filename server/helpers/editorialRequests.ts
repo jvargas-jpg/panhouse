@@ -28,11 +28,11 @@ const SOURCE = `WITH origins AS (
  WHEN r.estado='requiere_informacion' THEN 'devuelta' ELSE 'pendiente' END status,
  (r.tipo='editor' AND r.estado='pendiente' AND resolution.id IS NULL AND p.estado IN ('en_proceso','retrasado')
   AND w.estado IN ('pendiente','en_progreso') AND w.gate_bloqueante IS NULL AND p.editor_id IS NULL
-  AND NOT EXISTS(SELECT 1 FROM project_assignments x WHERE x.proyecto_id=p.id AND x.tipo='editor' AND x.work_item_id IS NULL)
+  AND NOT EXISTS(SELECT 1 FROM project_assignments x WHERE x.proyecto_id=p.id AND x.tipo='editor' AND x.work_item_id IS NULL AND x.finalizado_en IS NULL)
   AND NOT EXISTS(SELECT 1 FROM pausas ps WHERE ps.proyecto_id=p.id AND ps.fecha_inicio<=now() AND (ps.fecha_fin IS NULL OR ps.fecha_fin>now()))) assignment_ready,
  (r.estado='pendiente' AND resolution.id IS NULL AND p.estado IN ('en_proceso','retrasado','pausado','stand_by')
   AND w.estado IN ('pendiente','en_progreso','bloqueado') AND p.editor_id IS NULL
-  AND NOT EXISTS(SELECT 1 FROM project_assignments x WHERE x.proyecto_id=p.id AND x.tipo='editor' AND x.work_item_id IS NULL) OR r.tipo<>'editor' AND r.estado IN ('pendiente','en_revision') AND p.estado NOT IN ('culminado','retirado')) actionable
+  AND NOT EXISTS(SELECT 1 FROM project_assignments x WHERE x.proyecto_id=p.id AND x.tipo='editor' AND x.work_item_id IS NULL AND x.finalizado_en IS NULL) OR r.tipo<>'editor' AND r.estado IN ('pendiente','en_revision') AND p.estado NOT IN ('culminado','retirado')) actionable
  FROM origins r JOIN work_items w ON w.id=r.work_item_id AND w.proyecto_id=r.proyecto_id AND w.tipo='edicion'
  JOIN proyectos p ON p.id=r.proyecto_id JOIN autores a ON a.id=p.autor_id JOIN servicios s ON s.id=p.servicio_id
  LEFT JOIN pasos step ON step.id=w.paso_id LEFT JOIN capitulos chapter ON w.business_key='capitulo:'||chapter.id::text

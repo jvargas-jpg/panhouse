@@ -7,11 +7,10 @@ import { useMe } from '../auth/useAuth';
 import { CrmSidebarLayout } from '../layout/CrmSidebarLayout';
 import { SpecialistSidebarNav } from '../layout/RoleProjectNavigation';
 import { JefaturaSidebar } from '../jefatura/JefaturaSidebar';
-import { PageHeader, Surface, FilterBar, SearchInput, StatusBadge, Button, Skeleton, EmptyState, Pagination } from '../design-system/components';
+import { PageHeader, Surface, FilterBar, SearchInput, Button, Skeleton, EmptyState, Pagination } from '../design-system/components';
 import { RrppIcon } from '../rrpp/RrppIcons';
-import { ChapterProgress, ProjectProgress, progressFor } from './ProjectProgress';
+import { progressFor } from './ProjectProgress';
 import './projectPortfolio.css';
-import { ProjectPlanningSummary } from './ProjectPlanning';
 
 const STATE_OPTIONS: [string,string][] = [
  ['all','Proyectos activos'],['risk','Requieren atención por riesgo'],['actionable','Con acciones disponibles'],
@@ -20,34 +19,32 @@ const STATE_OPTIONS: [string,string][] = [
 
 export function ProjectPortfolioRow({ project: p, chief = false }: { project: GuidedProjectSummary; chief?: boolean }) {
  const target='/proyectos/'+p.id;
- const mainLabel=p.mainProcess?.label??(p.specialist||['culminado','retirado'].includes(p.macroState)?'Procesos editoriales completados':'Asignación pendiente');
+ const closed=['culminado','retirado'].includes(p.macroState);
+ const mainLabel=p.mainProcess?progressFor(p.mainProcess).label:closed?'Proyecto cerrado':!p.specialist?'Asignación pendiente':'Consulta el proyecto';
  const due=p.dueAt ? new Intl.DateTimeFormat('es-VE',{day:'numeric',month:'short',year:'numeric',timeZone:p.dueAt.length===10?'UTC':'America/Caracas'}).format(new Date(p.dueAt.length===10?p.dueAt+'T12:00:00Z':p.dueAt)) : null;
- const progress=p.mainProcess?progressFor(p.mainProcess):{label:mainLabel,detail:p.specialist?'Consulta el recorrido editorial del proyecto':'Jefatura debe asignar un Especialista',tone:'neutral' as const};
- return <Surface className="portfolio-card" aria-label={p.title}>
-  <header className="portfolio-card-header">
-   <div className="portfolio-project-identity">
-    <span className="portfolio-book"><RrppIcon nombre="libro"/></span>
-    <div><span className="portfolio-code">#{p.code} <span>· {p.service}</span></span><Link to={target} className="portfolio-title">{p.title}</Link><p>{p.authors}</p></div>
-   </div>
-   <StatusBadge tone={p.planning?.riskLevel==='late'?'danger':p.planning?.riskLevel==='risk'?'warning':undefined}>{p.planning?.riskLevel==='late'?p.planning.gapMessage:p.planning?.riskLevel==='risk'?'En riesgo':p.planning?.riskLevel==='normal'?'A tiempo':p.macroState.replaceAll('_',' ')}</StatusBadge>
-  </header>
-  <div className="portfolio-process-heading"><span>Proceso principal</span><Link to={p.mainProcess?target+'?proceso='+p.mainProcess.id:target}>{mainLabel}<RrppIcon nombre="flecha" className="h-3 w-3"/></Link></div>
-  <Link to={p.mainProcess?target+'?proceso='+p.mainProcess.id:target} className="portfolio-progress-link"><ProjectProgress progress={progress}/></Link>
-  {p.mainProcess&&<ChapterProgress path={p.mainProcess}/>}
-  {p.planning&&<ProjectPlanningSummary planning={p.planning} compact/>}
-  {p.parallelProcesses.length>0&&<div className="portfolio-parallel"><p className="portfolio-kicker">También en marcha</p><ul aria-label="Procesos paralelos">
-   {p.parallelProcesses.map(path=><li key={path.id}>
-    <Link to={target+'?proceso='+path.id} className="portfolio-parallel-link"><strong>{path.label}</strong><StatusBadge tone={path.waitingFor?'warning':path.state==='Bloqueado'?'neutral':'info'}>{path.waitingFor?'Esperando a '+path.waitingFor:path.state==='Bloqueado'?'Bloqueado':path.requiresAction?'Acción disponible':path.state}</StatusBadge></Link>
-    <p>{progressFor(path).label}{path.assignee?' · '+path.assignee:''}</p>
-    <ChapterProgress path={path}/>
-   </li>)}
-  </ul></div>}
-  {p.risks.length>0&&<div className="portfolio-risks">{p.risks.map((risk,i)=><p key={i}><RrppIcon nombre="riesgo" className="h-4 w-4"/>{risk.message}</p>)}</div>}
-  <footer className="portfolio-card-footer">
-   <div>{chief&&<span><RrppIcon nombre="persona" className="h-4 w-4"/>{p.specialist??'Especialista pendiente'}</span>}<span><RrppIcon nombre="calendario" className="h-4 w-4"/>{due?'Objetivo: '+due:'Sin fecha objetivo'}</span></div>
-   <Link className="portfolio-open" to={target}>{chief?'Supervisar proyecto':p.actionable?'Continuar proyecto':'Consultar proyecto'}<span aria-hidden="true">↗</span></Link>
-  </footer>
- </Surface>;
+ const genericTitle=!p.title.trim()||/^proyecto editorial$/i.test(p.title.trim());
+ const heading=genericTitle?p.authors:p.title;
+ const mainTarget=p.mainProcess?target+'?proceso='+p.mainProcess.id:target;
+ const welcome=p.mainProcess?.id==='preparacion_inicial'&&mainLabel==='Bienvenida';
+ const context=p.mainProcess?.waitingFor?'Esperando a '+p.mainProcess.waitingFor:null;
+ const activeLabel=context&&/^esperando/i.test(mainLabel)?context:mainLabel;
+ const step=p.macroState==='pausado'?'Proyecto en pausa':p.macroState==='stand_by'?'Proyecto en espera':welcome?'Preparación pendiente':activeLabel;
+ const late=!closed&&(p.overdue||p.planning?.riskLevel==='late'||p.risks.length>0);
+ const alert=closed?null:late?p.planning?.riskLevel==='late'?'Fuera de plazo':'Etapas con retraso':p.planning?.riskLevel==='risk'||p.alert?'Requiere atención':p.mainProcess?.state==='Bloqueado'?'Proceso bloqueado':null;
+ const alertDetail=p.risks.map(r=>r.message).join('\n')||p.alert||p.planning?.gapMessage||alert||'';
+ return <article className="portfolio-row" aria-label={heading}>
+  <div className="portfolio-row-identity">
+   <Link to={target} className="portfolio-row-title">{heading}</Link>
+   <p className="portfolio-row-meta">{!genericTitle&&p.authors!==heading&&<span>{p.authors}</span>}<span>{p.service}</span><span className="portfolio-row-code">#{p.code}</span></p>
+   {chief&&<span className="portfolio-row-specialist">{p.specialist??'Sin Especialista'}</span>}
+  </div>
+  <div className="portfolio-row-next">
+   <Link to={mainTarget} className="portfolio-row-step">{step}</Link>
+   {alert?<Link to={target} className={'portfolio-row-alert'+(late?' portfolio-row-alert-late':'')} title={alertDetail} aria-label={`${alert}: ${alertDetail}`}><span className="portfolio-status-dot" aria-hidden="true"/>{alert}</Link>:context&&context!==step&&<span className="portfolio-row-wait">{context}</span>}
+  </div>
+  <div className="portfolio-row-date"><span className="portfolio-row-mobile-label">Objetivo</span>{p.dueAt&&due?<time dateTime={p.dueAt}>{due}</time>:<span>Por definir</span>}</div>
+  <Link to={target} className="portfolio-row-open" aria-label={`Abrir proyecto ${heading}`}>Abrir<RrppIcon nombre="flecha"/></Link>
+ </article>;
 }
 
 export function ProjectPortfolio({ embedded=false }: {embedded?:boolean}) {
@@ -58,7 +55,7 @@ export function ProjectPortfolio({ embedded=false }: {embedded?:boolean}) {
  const update=(key:string,value:string)=>setParams(old=>{const p=new URLSearchParams(old);p.set(key,value);if(key!=='page')p.delete('page');return p;});
  const items=query.data?.items??[];
  const content=<div className="portfolio-page">
-  {!embedded&&<PageHeader eyebrow={(chief?'Jefatura':'Especialista')+' · Gestión editorial'} title="Proyectos" description="Cada historia, su siguiente paso. Sigue las entregas, revisiones y respuestas de tu equipo." action={<span role="status" className={'portfolio-live'+(query.isError?' portfolio-live-error':'')}><span className="portfolio-status-dot"/>{query.isError?'Error de actualización':query.isFetching?'Actualizando…':'Actualización automática'}</span>}/>}
+  {!embedded&&<PageHeader title="Proyectos" description="Tu trabajo editorial, de un vistazo." action={<span role="status" className={'portfolio-live'+(query.isError?' portfolio-live-error':'')}><span className="portfolio-status-dot"/>{query.isError?'Error de actualización':query.isFetching?'Actualizando…':'Actualizado'}</span>}/>}
   <FilterBar className="portfolio-toolbar">
    <form className="flex items-center gap-2" onSubmit={e=>{e.preventDefault();update('q',search.trim());}}>
     <SearchInput aria-label="Buscar proyectos" placeholder="Buscar autor, libro o código…" value={search} onChange={e=>setSearch(e.target.value)} onClear={()=>{setSearch('');update('q','');}}/>
@@ -70,10 +67,10 @@ export function ProjectPortfolio({ embedded=false }: {embedded?:boolean}) {
   </FilterBar>
   {query.isPending&&<Skeleton label="Consultando proyectos y procesos…"/>}
   {query.error&&<div role="alert" className="ph-empty"><p>{query.error.message}</p><Button variant="secondary" className="mt-3" onClick={()=>query.refetch()}>Reintentar</Button></div>}
-  {query.data&&<div className="portfolio-list-heading"><span>{query.data.total} {query.data.total===1?'proyecto':'proyectos'}</span><span>Estado y siguiente paso</span></div>}
-  <div className="portfolio-list">{items.map(p=><ProjectPortfolioRow key={p.id} project={p} chief={chief}/>)}</div>
+  {query.data&&<div className="portfolio-list-heading"><span>{query.data.total} {query.data.total===1?'proyecto':'proyectos'} en tu selección</span></div>}
+  {items.length>0&&<Surface className="portfolio-list" aria-label="Lista de proyectos"><div className="portfolio-columns" aria-hidden="true"><span>Proyecto</span><span>Siguiente paso</span><span>Objetivo</span><span/></div>{items.map(p=><ProjectPortfolioRow key={p.id} project={p} chief={chief}/>)}</Surface>}
   {!items.length&&query.data&&<EmptyState>No hay proyectos para estos filtros.</EmptyState>}
-  {query.data&&<Pagination total={query.data.total} page={query.data.page} pages={query.data.pages} onPage={n=>update('page',String(n))}/>}
+  {query.data&&query.data.pages>1&&<Pagination total={query.data.total} page={query.data.page} pages={query.data.pages} onPage={n=>update('page',String(n))}/>}
  </div>;
  return embedded?content:<CrmSidebarLayout nav={chief?<JefaturaSidebar vista="proyectos"/>:<SpecialistSidebarNav/>} contentClassName="p-4 sm:p-7" contentMaxWidth="max-w-[1440px]">{content}</CrmSidebarLayout>;
 }

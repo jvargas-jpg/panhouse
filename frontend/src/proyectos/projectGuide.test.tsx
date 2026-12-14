@@ -66,7 +66,7 @@ describe('Navegación y guía editorial',()=>{
  it.each(['READY','PENDING','ERROR'] as const)('conserva la bienvenida sin recepción aunque las carpetas estén %s',status=>{
   const center=data();center.preparacion.workspace={status,contextChanged:false} as PreparacionProyecto['workspace'];
   const html=render(<PreparacionWizard id="qa" data={center} title="Libro de Jhosep" onContinue={()=>{}}/>);
-  expect(html).toContain('Bienvenido al proyecto Libro de Jhosep');expect(html).toContain('Comencemos');expect(html).not.toContain('Carpetas creadas');
+  expect(html).toContain('Preparación de Libro de Jhosep');expect(html).toContain('Prepara el espacio de trabajo');expect(html).toContain('Comencemos');expect(html).not.toContain('Carpetas creadas');
  });
  it('explica en el lateral el bloqueo real sin ofrecer operaciones',()=>{
   const center=data(true),base=center.guide!.paths[0];
@@ -80,6 +80,9 @@ describe('Navegación y guía editorial',()=>{
   center.guide!.currentPath=id;
   const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso='+id);
   expect(html).toContain('data-guide-stage="'+guideStageCopy(id,id).label+'"');expect(html).toContain(guideStageCopy(id,id).title);
+  const sidebar=html.match(/<aside class="guide-orientation"[\s\S]*?<\/aside>/)?.[0]??'';
+  expect(sidebar).toContain(guideStageCopy(id,id).title);expect(sidebar).toContain('Situación de esta etapa');expect(sidebar).toContain('Responsable del siguiente paso');expect(sidebar).toContain('El siguiente avance depende de Editor');
+  expect(html).not.toContain('guide-compact-help');expect(html).not.toContain('Orientación y requisitos</summary>');
   expect(html).toContain('aria-label="Avance de esta etapa"');expect(html).toContain('aria-current="step"');
   expect(html).toContain('aria-label="Situación de esta etapa"');expect(html).toContain('El siguiente avance depende de Editor');
   expect(html).not.toContain('<form');expect(html).not.toContain('Operación autorizada');
@@ -141,12 +144,20 @@ describe('Navegación y guía editorial',()=>{
   const direct=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=correccion');
   expect(direct).toContain('aria-label="Corrección"');expect(direct).not.toContain('aria-label="Procesos del proyecto"');
  });
- it('la cabecera temporal solo muestra GAP general y duración del servicio',()=>{
+ it('la planificación explica el plazo y la duración del servicio',()=>{
   const planning={generalGap:null,gapMessage:'Confirma la cantidad pactada de capítulos',paused:false,serviceLabel:'Escritura Fantasma',serviceDurationDays:180} as ProjectPlanning;
   const html=render(<ProjectPlanningSummary planning={planning}/>);
   expect(html).toContain('GAP general');expect(html).toContain('Por calcular');expect(html).toContain('180 días');
   expect(html).not.toContain('Avance operativo');expect(html).not.toContain('Finalización proyectada');expect(html).not.toContain('Sin datos suficientes');
   expect(html).not.toContain('Principal impacto');expect(html).not.toContain('<details');
+ });
+ it.each([[-3,'normal','3 días de margen'],[0,'normal','En fecha'],[2,'late','2 días de retraso proyectado'],[null,'neutral','Por calcular']] as const)('muestra el GAP %s arriba y usa el estado %s', (generalGap,tone,message)=>{
+  const center=data();
+  center.guide!.planning={generalGap,gapMessage:message,paused:false,activities:[]} as unknown as ProjectPlanning;
+  const html=render(<ProjectGuide id="qa" data={center}/>);
+  expect(html).toContain('planning-summary planning-'+tone);expect(html).toContain(message);
+  expect(html.indexOf('GAP general')).toBeLessThan(html.indexOf('class="pg-guide-header"'));
+  expect(html.match(/GAP general/g)).toHaveLength(1);expect(html).not.toContain('Plazos del proyecto');
  });
  it('el plazo de etapa usa verde dentro del tiempo y rojo solo al superar su duración',()=>{
   const clock={label:'Capítulo 2 · Edición',activityGap:-1,isLate:false,riskLevel:'risk',state:'in_progress',startedAt:'2026-11-20',plannedDuration:3,plannedLabel:'3 días hábiles',elapsedLabel:'Día 2 de 3',message:'Queda 1 día'} as PlanningActivity;
@@ -265,7 +276,7 @@ describe('Navegación y guía editorial',()=>{
   expect(html).toContain('Tu operación editorial');expect(html).toContain('Nuevos proyectos');expect(html).toContain('Esperando respuestas o entregas');
   expect(html).toContain('href="/proyectos/one?proceso=correccion"');expect(html).toContain('Ver proyecto');expect(html).not.toContain('Responsable ahora');expect(html).not.toContain('Buscar proyectos');
   const portfolio=render(<ProjectPortfolioRow project={{...summary,mainProcess:path,parallelProcesses:[{...path,id:'correccion',label:'Corrección',waitingFor:null,requiresAction:true,state:'Disponible'}]}}/>);
-  expect(portfolio).toContain('Proceso principal');expect(portfolio).toContain('Procesos paralelos');expect(portfolio).toContain('Acción disponible');expect(portfolio).toContain('Esperando a Jefatura de Edición');
+  expect(portfolio).toContain('Esperando a Jefatura de Edición');expect(portfolio).toContain('Abrir proyecto Libro QA');expect(portfolio).toContain('href="/proyectos/one?proceso=edicion"');
   expect(portfolio).not.toContain('Responsable ahora');expect(portfolio).not.toContain('Tu operación editorial');
  });
  it('Inicio de Jefatura concentra intervenciones y no reutiliza el portafolio',()=>{
@@ -279,14 +290,13 @@ describe('Navegación y guía editorial',()=>{
   const html=render(<ProjectGuide id="qa" data={center}/>);
   expect(html).toContain('Entrega recibida');expect(html).toContain('Fecha de envío al Autor');expect(html).toContain('Guardar y seguir');expect(html).not.toContain('type="checkbox"');
  });
- it('muestra bienvenida verde y conserva por separado los capítulos pendientes de Autor y Editor',()=>{
+ it('el portafolio resume la preparación y deja el seguimiento de capítulos dentro del proyecto',()=>{
   const path=data().guide!.paths[0];
   const welcome=render(<ProjectPortfolioRow project={{...summary,mainProcess:{...path,id:'preparacion_inicial',progress:{label:'Bienvenida',detail:'Todo listo para comenzar',tone:'success'}}}}/>);
-  expect(welcome).toContain('portfolio-tone-success');expect(welcome).toContain('Bienvenida');
+  expect(welcome).toContain('Preparación pendiente');expect(welcome).toContain('Abrir proyecto Libro QA');
   const chapters=[{chapter:1,label:'Editor envió el capítulo 1 al Autor',detail:'Esperando feedback del Autor',tone:'waiting' as const},{chapter:2,label:'Autor devolvió el capítulo 2 con feedback',detail:'Esperando ajustes del Editor',tone:'waiting' as const}];
   const html=render(<ProjectPortfolioRow project={{...summary,mainProcess:{...path,chapters,progress:{label:'2 capítulos en seguimiento',detail:'Consulta cada capítulo',tone:'info'}}}}/>);
-  expect(html).toContain('Estado de cada capítulo');expect(html).toContain(chapters[0].label);expect(html).toContain(chapters[1].label);
-  expect(html).toContain(chapters[0].detail);expect(html).toContain(chapters[1].detail);
+  expect(html).toContain('2 capítulos en seguimiento');expect(html).not.toContain('Estado de cada capítulo');expect(html).not.toContain(chapters[0].label);expect(html).not.toContain(chapters[1].label);
   expect(html).toContain('href="/proyectos/one?proceso=edicion"');
  });
  it('el recorrido distingue historial verde, acciones disponibles y candados con requisitos',()=>{

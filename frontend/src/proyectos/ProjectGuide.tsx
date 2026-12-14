@@ -33,6 +33,7 @@ import { canonicalGuideProcess, projectEntryPath } from './projectGuideNavigatio
 import { ProjectBookCover } from './ProjectBookCover';
 import {EditorialTrackingPanel} from './EditorialTrackingPanel';
 import {DesignHandoffPanel} from './DesignHandoffPanel';
+import './projectGuideClean.css';
 
 export function Requirements({ items }: { items: GuideRequirement[] }) {
  return <ul className="pg-requirements">{items.map(r => <li key={r.id} className={r.satisfied ? 'pg-done' : ''}><span aria-hidden="true">{r.satisfied ? '✓' : '○'}</span>{r.label}</li>)}</ul>;
@@ -95,16 +96,17 @@ function WizardCarpetas({ id, initialRequested, onContinue }: { id: string; init
  const falló = requested && !pending && !ready && (recovery.isError || w?.status === 'ERROR');
  return <div className="pg-wizard">
   <div className="pg-wizard-card">
-   <p className="pg-eyebrow">Paso 1</p>
-   <h2>{ready ? 'Carpetas creadas' : 'Creemos las carpetas primero'}</h2>
+   <h2>{ready ? 'Carpetas creadas' : 'Crea las carpetas del proyecto'}</h2>
    {ready
     ? <>
        <p className="pg-wizard-status"><span aria-hidden="true">✓</span>Tus carpetas se crearon correctamente.</p>
        {w.rootFolderUrl && <p>Las encuentras en el siguiente enlace: <a href={w.rootFolderUrl} target="_blank" rel="noopener noreferrer">Abrir carpetas en Drive ↗</a></p>}
       </>
-    : <p>Vamos a crear la estructura de carpetas en Google Drive para este proyecto.</p>}
-   {!ready && <button type="button" className="pg-primary pg-wizard-cta" disabled={pending} onClick={()=>{setRequested(true);recovery.mutate();}}>{pending ? 'Creando carpetas…' : falló ? 'Reintentar crear carpetas' : 'Crear carpetas'}</button>}
-   {ready && <button type="button" className="pg-primary pg-wizard-cta pg-wizard-done" onClick={onContinue}>Continuar →</button>}
+    : <p>Genera la estructura de carpetas en Google Drive para comenzar a organizar los archivos.</p>}
+   <div className="guide-action-zone">
+    {!ready && <button type="button" className="pg-primary pg-wizard-cta" disabled={pending} onClick={()=>{setRequested(true);recovery.mutate();}}>{pending ? 'Creando carpetas…' : falló ? 'Reintentar crear carpetas' : 'Crear carpetas'}<span aria-hidden="true">→</span></button>}
+    {ready && <button type="button" className="pg-primary pg-wizard-cta pg-wizard-done" onClick={onContinue}>Continuar →</button>}
+   </div>
    {(recovery.isError || falló) && <p role="alert">{recovery.error?.message ?? 'No se pudieron crear las carpetas. Intenta de nuevo.'}</p>}
   </div>
  </div>;
@@ -290,7 +292,7 @@ export function PreparacionWizard({ id, data, title, onContinue }: { id: string;
  const requested=!!ws&&ws.status!=='NOT_CONFIGURED';
  const [started,setStarted]=useState(!!data.preparacion.recibidoEn||!!data.preparacion.primerContactoEn);
  const start=useMutation({mutationFn:()=>apiFetch('/proyectos/'+id+'/preparacion-inicial',{method:'PATCH',body:JSON.stringify({recibidoEn:new Date().toISOString()})}),onSuccess:()=>{setStarted(true);invalidarOperacion(cache,id);}});
- if(!started)return <div className="pg-wizard"><div className="pg-wizard-card"><p className="pg-eyebrow">Nuevo proyecto</p><h2>Bienvenido al proyecto {title}</h2><p>Prepara las carpetas del proyecto. El primer contacto, los cronogramas y los documentos tienen sus propios procesos en el recorrido.</p><button type="button" className="pg-primary pg-wizard-cta" disabled={start.isPending} onClick={()=>start.mutate()}>{start.isPending?'Comenzando…':'Comencemos →'}</button>{start.error&&<p role="alert">{start.error.message}</p>}</div></div>;
+ if(!started)return <div className="pg-wizard" aria-label={'Preparación de '+title}><div className="pg-wizard-card"><h2>Prepara el espacio de trabajo</h2><p>Comienza para crear las carpetas del proyecto en Google Drive.</p><div className="guide-action-zone"><button type="button" className="pg-primary pg-wizard-cta" disabled={start.isPending} onClick={()=>start.mutate()}>{start.isPending?'Comenzando…':'Comencemos →'}</button></div>{start.error&&<p role="alert">{start.error.message}</p>}</div></div>;
  return <WizardCarpetas id={id} initialRequested={requested} onContinue={onContinue}/>;
 }
 function PreparationTaskDetail({id,data,path,onBack,onContinue}:{id:string;data:ProjectCommandCenter;path:GuidePath;onBack:()=>void;onContinue:()=>void}) {
@@ -305,7 +307,7 @@ function PreparationTaskDetail({id,data,path,onBack,onContinue}:{id:string;data:
   {label:'Sesiones guardadas',complete:path.state==='Completado'},
  ]:[{label:'Documentos',complete:path.state==='Completado'},{label:'Archivos guardados',complete:path.state==='Completado'}];
  const current=Math.max(0,steps.findIndex(s=>!s.complete));
- const frame=(children:ReactNode)=><section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={guideStageCopy(path.id,path.label)} context={guideStageContext(path,data.guide!.mode)} onBack={onBack} steps={steps} current={steps.every(s=>s.complete)?steps.length-1:current}>{children}</GuideStepLayout></section>;
+ const frame=(children:ReactNode)=><section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout compact stage={guideStageCopy(path.id,path.label)} context={guideStageContext(path,data.guide!.mode)} onBack={onBack} steps={steps} current={steps.every(s=>s.complete)?steps.length-1:current}>{children}</GuideStepLayout></section>;
  if(path.preparationTask==='extraction_schedule')return frame(<>
   <WizardCronograma id={id} data={data} onContinue={onContinue} readOnly={readOnly} notice={readOnly?path.editWarning:null}/>
  </>);
@@ -337,14 +339,14 @@ function PathDetail({ id, data, path, onSelect,onContinue }: { id: string; data:
  if(path.preparationTask)return <PreparationTaskDetail id={id} data={data} path={path} onBack={()=>onSelect()} onContinue={onContinue}/>;
  if(path.id==='diseno'&&path.designHandoff&&guide.editable)return <section className="pg-detail pg-step-detail" aria-label={path.label}><DesignHandoffPanel projectId={id} frame={{context:guideStageContext(path,guide.mode),onBack:()=>onSelect()}} onComplete={()=>next.mutate()}/>{next.error&&<p role="alert">{next.error.message}</p>}</section>;
  if(path.id==='edicion'&&guide.editable&&assignmentFlow)return <section className="pg-detail pg-assignment-detail" aria-label={path.label}><EditorAssignment id={id} data={data} onBack={()=>onSelect()} backLabel="Volver al recorrido" onContinue={()=>setAssignmentFlow(false)}/></section>;
- if(path.id==='edicion'&&path.editorialTracking)return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={guideStageCopy('edicion')} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()}><EditorialTrackingPanel tracking={path.editorialTracking} canContinue={path.canContinue} busy={next.isPending} onContinue={()=>next.mutate()}/>{next.error&&<p role="alert">{next.error.message}</p>}</GuideStepLayout></section>;
+ if(path.id==='edicion'&&path.editorialTracking)return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout compact stage={guideStageCopy('edicion')} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()}><EditorialTrackingPanel tracking={path.editorialTracking} canContinue={path.canContinue} busy={next.isPending} onContinue={()=>next.mutate()}/>{next.error&&<p role="alert">{next.error.message}</p>}</GuideStepLayout></section>;
  if (path.id==='preparacion_inicial')
-  return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={guideStageCopy(path.id,path.label)} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()} steps={[{label:'Bienvenida',complete:!!data.preparacion.recibidoEn},{label:'Carpetas',complete:data.preparacion.workspace?.status==='READY'}]} current={data.preparacion.recibidoEn?1:0}>
+  return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout compact stage={guideStageCopy(path.id,path.label)} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()} steps={[{label:'Bienvenida',complete:!!data.preparacion.recibidoEn},{label:'Carpetas',complete:data.preparacion.workspace?.status==='READY'}]} current={data.preparacion.recibidoEn?1:0}>
      {path.state==='Completado'||!guide.editable||path.historicalReadOnly?<div className="pg-wizard"><div className="pg-wizard-card"><h2>{path.state==='Completado'?'Bienvenida completada':path.currentStep}</h2><p>{path.instruction}</p><ProjectWorkspaceCard id={id} editable={false} initial={data.preparacion.workspace}/>{path.state==='Completado'&&<button type="button" className="pg-primary" onClick={onContinue}>Continuar →</button>}</div></div>:<PreparacionWizard id={id} data={data} title={data.ficha.project.title} onContinue={onContinue}/>}
   </GuideStepLayout></section>;
  const journey=path.steps.map(step=>({id:step.id,label:step.label,complete:step.completed}));
  const activeStep=past?path.steps.findIndex(s=>s.id===past):path.steps.findIndex(s=>!s.completed);
- return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout stage={{...guideStageCopy(path.id,path.label),tip:guideActionTip(path)??guideStageCopy(path.id,path.label).tip}} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()} steps={journey} current={activeStep<0?journey.length-1:activeStep}>
+ return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout compact stage={{...guideStageCopy(path.id,path.label),tip:guideActionTip(path)??guideStageCopy(path.id,path.label).tip}} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()} steps={journey} current={activeStep<0?journey.length-1:activeStep}>
   <p className="pg-eyebrow">{guide.mode==='supervise' ? 'Supervisión del proceso' : 'Estás aquí'} · {path.label}</p>
   <h2>{past ? selectedStep.label : path.currentStep}</h2><span className={'pg-state pg-'+(path.waitingFor?'waiting':path.state==='Completado'?'done':'active')}>{path.waitingFor ? `Esperando a ${path.waitingFor}` : path.state}</span>
   <p>{path.instruction}</p>
@@ -385,7 +387,7 @@ function FinalPackage({ id, data }: { id: string; data: ProjectCommandCenter }) 
  const gate = data.guide!.finalPackage, cache = useQueryClient();
  const mutation = useMutation({ mutationFn: (release: boolean) => apiFetch('/fichas-trazabilidad/'+id+'/documental/diseno', { method: 'PATCH', body: JSON.stringify({datos:release ? {paqueteFinalEntrega:new Date().toISOString().slice(0,10)} : {paqueteFinalCargado:true}}) }), onSuccess: ()=>{invalidarOperacion(cache,id);void cache.invalidateQueries({queryKey:['proyecto',id]});} });
  const steps=[{label:'Entregables',complete:gate.requirements.length>0&&gate.requirements.every(r=>r.satisfied)},{label:'Paquete preparado',complete:gate.prepared},{label:'Solvencia',complete:gate.financialSatisfied}];
- return <div className="guide-package-frame"><GuideStepLayout stage={guideStageCopy('paquete_final')} context={finalPackageContext(gate)} steps={steps} current={steps.every(s=>s.complete)?steps.length-1:Math.max(0,steps.findIndex(s=>!s.complete))}><section className="pg-convergence"><h2>Paquete Final</h2><strong>{gate.prepared ? 'Paquete Final listo' : gate.canPrepare ? 'Paquete Final disponible' : 'Paquete Final bloqueado'}</strong><Requirements items={gate.requirements}/><p className={!gate.financialSatisfied?'pg-warning':''}>{gate.financialMessage}</p>{data.guide!.editable && <><button className="pg-primary" disabled={!gate.canPrepare || gate.prepared || mutation.isPending} onClick={()=>mutation.mutate(false)}>Registrar paquete preparado</button><button className="pg-secondary" disabled={!gate.canRelease || mutation.isPending} onClick={()=>mutation.mutate(true)}>Liberar paquete</button></>}{mutation.error && <p role="alert">{mutation.error.message}</p>}</section></GuideStepLayout></div>;
+ return <div className="guide-package-frame"><GuideStepLayout compact stage={guideStageCopy('paquete_final')} context={finalPackageContext(gate)} steps={steps} current={steps.every(s=>s.complete)?steps.length-1:Math.max(0,steps.findIndex(s=>!s.complete))}><section className="pg-convergence"><h2>Paquete Final</h2><strong>{gate.prepared ? 'Paquete Final listo' : gate.canPrepare ? 'Paquete Final disponible' : 'Paquete Final bloqueado'}</strong><Requirements items={gate.requirements}/><p className={!gate.financialSatisfied?'pg-warning':''}>{gate.financialMessage}</p>{data.guide!.editable && <><button className="pg-primary" disabled={!gate.canPrepare || gate.prepared || mutation.isPending} onClick={()=>mutation.mutate(false)}>Registrar paquete preparado</button><button className="pg-secondary" disabled={!gate.canRelease || mutation.isPending} onClick={()=>mutation.mutate(true)}>Liberar paquete</button></>}{mutation.error && <p role="alert">{mutation.error.message}</p>}</section></GuideStepLayout></div>;
 }
 export function ProjectGuide({ id, data }: { id: string; data: ProjectCommandCenter }) {
  const [params,setParams] = useSearchParams(), guide=data.guide!;
@@ -405,8 +407,8 @@ export function ProjectGuide({ id, data }: { id: string; data: ProjectCommandCen
  const main=guide.paths.find(p=>p.id===guide.currentPath);
  const current=path??main;
  const clock=guide.planning?.activities.find(a=>a.id===current?.timingActivityId)??null;
- const finalPackage=path?.designHandoff?null:<details className="pg-final-disclosure" open={guide.finalPackage.canPrepare || guide.finalPackage.prepared}><summary>Paquete Final · {guide.finalPackage.prepared?'Preparado':guide.finalPackage.canPrepare?'Disponible':'Ver requisitos pendientes'}</summary><FinalPackage id={id} data={data}/></details>;
- return <main className="project-guide">{guide.planning&&<ProjectPlanningSummary planning={guide.planning}/>}<section className="pg-position"><p className="pg-eyebrow">{path?'Etapa seleccionada':'Estás aquí · Línea principal de producción'}</p><h2>{current?.label??guide.position}</h2>{guide.planning&&<StageTiming activity={clock}/>}<button className="pg-secondary" onClick={()=>select()}>{path?'Cambiar de proceso':'Elegir un proceso'}</button></section>
+ const finalPackage=path?.designHandoff||(path?.id==='preparacion_inicial'&&!guide.finalPackage.canPrepare&&!guide.finalPackage.prepared)?null:<details className="pg-final-disclosure" open={guide.finalPackage.canPrepare || guide.finalPackage.prepared}><summary>Paquete Final · {guide.finalPackage.prepared?'Preparado':guide.finalPackage.canPrepare?'Disponible':'Ver requisitos pendientes'}</summary><FinalPackage id={id} data={data}/></details>;
+ return <main className="project-guide project-guide-clean">{guide.planning&&<ProjectPlanningSummary planning={guide.planning}/>}<header className="pg-guide-header"><h2>{path?current?.label??guide.position:'Recorrido del proyecto'}</h2><div>{path&&guide.planning&&<StageTiming activity={clock} compact/>}{path&&<button className="pg-guide-switch" onClick={()=>select()}>Ver recorrido <span aria-hidden="true">↗</span></button>}</div></header>
     {path && <PathDetail key={path.id} id={id} data={data} path={path} onSelect={select} onContinue={resume}/>}
   {!path&&guide.mode==='supervise'&&guide.supervisionActions?.length>0&&<section className="oh-section"><h2>Intervenciones en este proyecto</h2>{guide.supervisionActions.map(a=><article className="oh-item" key={a.id}><h3>{a.label}</h3><Link className="pg-primary" to={a.href}>Atender →</Link></article>)}</section>}
   {!path?<ProjectProcessMap guide={guide} onSelect={select}>{finalPackage}</ProjectProcessMap>:finalPackage}

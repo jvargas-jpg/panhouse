@@ -10,7 +10,8 @@ import {crearAppDePrueba} from './helpers/testApp.js';
 import {registrarYLoguear} from './helpers/auth.js';
 import {asignarEditor,solicitarEditor} from '../server/helpers/proyectos.js';
 import {crearCapitulo,actualizarCapituloEditor,actualizarCapituloAutor} from '../server/helpers/capitulos.js';
-import {editorialInterventions} from '../server/helpers/editorialChief.js';
+import {editorialDashboard,editorialInterventions} from '../server/helpers/editorialChief.js';
+import {listarSolicitudesEdicion,obtenerSolicitudEdicionDetalle} from '../server/helpers/editorialRequests.js';
 import {getEditorLoadSummary,listarAsignacionesEdicion,recommendEditorsForIntervention} from '../server/helpers/editorialAssignments.js';
 import {ajustarPlazoEdicionPorPausas} from '../server/helpers/edicionSla.js';
 import {listarNotificacionesPorRol} from '../server/helpers/notificaciones.js';
@@ -20,6 +21,39 @@ const filters:EditorialAssignmentFilters={tab:'unassigned',search:'',page:1,page
 async function pending(){const specialist=await crearUsuario('especialista'),project=await crearProyectoDePrueba({especialistaId:specialist.id});await solicitarEditor(project.id,specialist.id);return {specialist,project,item:(await editorialInterventions()).find(i=>i.projectId===project.id)!};}
 describe('Asignaciones y carga · decisiones y lectura',()=>{
  beforeEach(limpiarBaseDeDatos);
+ it('muestra la nueva solicitud tras reiniciar un proyecto con una asignacion finalizada',async()=>{
+  const specialist=await crearUsuario('especialista'),chief=await crearUsuario('jefe_edicion');
+  const previousEditor=await crearUsuario('editor'),nextEditor=await crearUsuario('editor');
+  const project=await crearProyectoDePrueba({especialistaId:specialist.id});
+  const [previous]=await db.insert(projectAssignments).values({
+   proyectoId:project.id,tipo:'editor',usuarioId:previousEditor.id,asignadoPorId:chief.id,
+   asignadoEn:new Date('2026-09-01T12:00:00Z'),finalizadoEn:new Date('2026-10-01T12:00:00Z'),motivoFin:'Reinicio del proyecto',
+  }).returning();
+  await solicitarEditor(project.id,specialist.id);
+
+  const queue=await listarAsignacionesEdicion(filters,now);
+  expect(queue).toMatchObject({total:1,counts:{unassigned:1}});
+  const item=queue.items[0]!;
+  expect(item).toMatchObject({projectId:project.id,needsAssignment:true,requestPending:true,editorId:null,assignmentId:null,requestedById:specialist.id,requestVersion:1});
+  expect((await editorialDashboard(now)).summary).toMatchObject({unassigned:1,pendingRequests:1});
+  const requestFilters={tab:'pending' as const,search:'',page:1,pageSize:10,sort:'oldest' as const};
+  const requests=await listarSolicitudesEdicion(requestFilters,now);
+  expect(requests).toMatchObject({total:1,counts:{pending:1}});
+  expect(requests.items[0]).toMatchObject({id:item.id,assignmentReady:true,actionable:true,resultEditorId:null});
+  const detail=await obtenerSolicitudEdicionDetalle(item.id,now);
+  expect(detail?.summary).toMatchObject({assignmentReady:true,actionable:true});
+  expect(detail?.context).toMatchObject({currentEditor:null,specialist:specialist.nombre});
+
+  await asignarEditor(project.id,nextEditor.id,chief.id,undefined,null,{
+   interventionId:item.id,workItemId:item.workItemId,expectedAssignmentId:null,expectedRequestVersion:1,
+  });
+  const history=await db.select().from(projectAssignments).where(eq(projectAssignments.proyectoId,project.id));
+  expect(history).toHaveLength(2);
+  expect(history.find(a=>a.id===previous!.id)).toEqual(previous);
+  expect(history.filter(a=>!a.finalizadoEn).map(a=>a.usuarioId)).toEqual([nextEditor.id]);
+  expect((await listarAsignacionesEdicion(filters,now)).total).toBe(0);
+  expect((await listarSolicitudesEdicion({...requestFilters,tab:'resolved'},now)).items[0]).toMatchObject({id:item.id,status:'resuelta',resultEditorId:nextEditor.id});
+ });
  it('no inventa requests: deduplica origen y muestra solicitante real, notas, servicio y fecha exigible',async()=>{
   await crearProyectoDePrueba();const {specialist,project,item}=await pending();await solicitarEditor(project.id,specialist.id);
   await db.update(workItems).set({observaciones:'Material recibido por el Especialista',fechaFinPautada:'2026-10-26'}).where(eq(workItems.id,item.id));

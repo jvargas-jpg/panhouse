@@ -60,7 +60,9 @@ function intervention(r:Raw,today:string): EditorialIntervention {
   const actionable=!!r.editor_id && ['En edición','Pendiente','Requiere ajustes','Bloqueadas'].includes(state);
   const dueDate = ajustarPlazoEdicionPorPausas(r.start_date,r.due_date ?? (!feedback && r.chapter && r.start_date ? plazoCapituloEditor(r.start_date) : null),r.pauses,today);
   const plazo=evaluarPlazoEdicion(dueDate,actionable,today);
-  const needsAssignment = !r.editor_id && !r.assigned_before && !!r.requested_at && !r.chapter && !paused && !r.block && ['pendiente','en_progreso'].includes(r.work_state);
+  // Closed assignment history must not hide a new request after a project restart.
+  const unassigned = !r.editor_id && !r.assignment_id;
+  const needsAssignment = unassigned && !!r.requested_at && !r.chapter && !paused && !r.block && ['pendiente','en_progreso'].includes(r.work_state);
   const situation=needsAssignment?'Por asignar':state==='Bloqueadas'?'Bloqueada':plazo.overdue?'Vencida':plazo.atRisk?'En riesgo':state==='Requiere ajustes'?'Requiere ajustes':null;
   return {id:r.id,workItemId:r.work_item_id,projectId:r.project_id,
     title:r.title,authors:r.authors,code:r.codigo,service:r.service+(r.subtype?' · '+r.subtype:''),coverUrl:null,
@@ -72,7 +74,7 @@ function intervention(r:Raw,today:string): EditorialIntervention {
     volume:r.chapter?'1 capítulo':null,notes:r.notes,requestedById:r.requester_id,requestedByRole:r.requester_role,
     waitingOn:waiting?'author':state==='Esperando Especialista'?'specialist':state==='En pausa'?'project_pause':null,
     startedAt:r.start_date,assignmentId:r.assignment_id,plannedDueDate:dueDate,requestVersion:r.request_version??undefined,
-    requestPending:!r.editor_id&&!r.assigned_before&&!!r.requested_at&&!r.chapter&&['pendiente','en_progreso','bloqueado'].includes(r.work_state)};
+    requestPending:unassigned&&!!r.requested_at&&!r.chapter&&['pendiente','en_progreso','bloqueado'].includes(r.work_state)};
 }
 
 export async function editorialInterventions(today=diaCaracas(new Date()),projectId?:string,editorId?:string,id?:string,includeClosed=false,participantId?:string,projectIds?:string[]) {

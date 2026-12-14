@@ -1,5 +1,6 @@
 import { date, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { proyectos } from './proyectos.js';
+import type {RawChapterSubmission} from '../../../shared/crudoChapter.js';
 
 // Un capítulo es una sola fila en todo el sistema, no una por cada
 // consumidor. Hoy solo llena el grupo "cara al autor" la sección
@@ -15,6 +16,7 @@ export const capitulos = pgTable(
       .notNull()
       .references(() => proyectos.id, { onDelete: 'cascade' }),
     numero: integer('numero').notNull(),
+    crudoAutor: jsonb('crudo_autor').$type<RawChapterSubmission>(),
 
     // Cara al autor — sección Edición de la ficha (lo que se construye ahora).
     fechaEnvioAutor: date('fecha_envio_autor'),

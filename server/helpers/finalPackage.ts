@@ -59,7 +59,8 @@ export async function projectWorkflowFactsMany(ids: string[], client: typeof db 
     approvals: factRows(approvalRequests, sql`${approvalRequests.projectId}=${proyectos.id}`,sql`${approvalRequests.requestedAt}`),
     timeSegments: factRows(planningTimeSegments,sql`${planningTimeSegments.projectId}=${proyectos.id}`),
     policyVersions: factRows(planningPolicies,sql`${planningPolicies.serviceCode}=${servicios.codigo}`,sql`${planningPolicies.version}`),
-    timelineEvents: factRows(auditLogs,sql`${auditLogs.proyectoId}=${proyectos.id} and (${auditLogs.accion} like 'CAPITULO_%' or ${auditLogs.accion} in ('INTAKE_RRPP_INICIADO','DIAGNOSTICO_COMPLETADO','REUNION_EXTRACCION_COMPLETADA','PREPARACION_INICIAL_ACTUALIZADA','PROYECTO_ESTADO_CAMBIADO','FICHA_DOCUMENTAL_ACTUALIZADA','CORRECCION_CERRADA','FEEDBACK_TRIPA_REGISTRADO'))`,sql`${auditLogs.createdAt}`),
+    // Preserve immutable audit history without replaying production from a previous run.
+    timelineEvents: factRows(auditLogs,sql`${auditLogs.proyectoId}=${proyectos.id} and ${auditLogs.createdAt} >= coalesce((select max(reset.created_at) from audit_logs reset where reset.proyecto_id=${proyectos.id} and reset.accion='PROYECTO_REINICIADO_DESDE_CERO'), '-infinity'::timestamptz) and (${auditLogs.accion} like 'CAPITULO_%' or ${auditLogs.accion} in ('INTAKE_RRPP_INICIADO','DIAGNOSTICO_COMPLETADO','REUNION_EXTRACCION_COMPLETADA','PREPARACION_INICIAL_ACTUALIZADA','PROYECTO_ESTADO_CAMBIADO','FICHA_DOCUMENTAL_ACTUALIZADA','CORRECCION_CERRADA','FEEDBACK_TRIPA_REGISTRADO'))`,sql`${auditLogs.createdAt}`),
   }).from(proyectos).innerJoin(servicios, eq(servicios.id, proyectos.servicioId)).where(inArray(proyectos.id, ids));
   return projects.map(f => ({ ...f, versions: f.versions.map(v => ({ v, type: f.designs.find(d=>d.id===v.disenoId)!.tipo })), configuration: f.configuration.map(c=>({id:c.id,code:c.codigo,name:c.nombre})), documents: f.documents[0]?.datos ?? {} }));
 }

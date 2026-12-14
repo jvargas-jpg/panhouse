@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { beforeEach,describe,expect,it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { db } from '../server/db/client.js';
-import { capitulos,fichasTrazabilidad,planningPolicies,planningTimeSegments,proyectos,servicios,workItems } from '../server/db/schema/index.js';
+import { auditLogs,capitulos,fichasTrazabilidad,planningPolicies,planningTimeSegments,proyectos,servicios,workItems } from '../server/db/schema/index.js';
 import { limpiarBaseDeDatos } from './helpers/db.js';
 import { crearProyectoDePrueba,crearUsuario } from './helpers/fixtures.js';
 import { buildApp } from '../server/app.js';
@@ -24,6 +24,22 @@ async function fixture(){
  return p;
 }
 describe('Planificación integrada con las instancias canónicas',()=>{
+ it('un reinicio conserva auditoría y evita reutilizar extracciones antiguas del mismo número',async()=>{
+  const p=await fixture(),other=await crearProyectoDePrueba();
+  const event={actorId:null,accion:'REUNION_EXTRACCION_COMPLETADA',entityType:'proyecto',entityId:p.id,proyectoId:p.id,detalles:{numero:1},createdAt:new Date('2026-11-01T12:00:00Z')};
+  await db.insert(auditLogs).values([event,{...event,entityId:other.id,proyectoId:other.id}]);
+  expect(projectPlanning(await projectWorkflowFacts(p.id),now).activities.find(a=>a.id==='extraction:1')?.completedAt).toBeTruthy();
+  await db.insert(auditLogs).values({...event,accion:'PROYECTO_REINICIADO_DESDE_CERO',detalles:null,createdAt:new Date('2026-11-20T12:00:00Z')});
+  let facts=await projectWorkflowFacts(p.id);
+  expect(facts.timelineEvents).toHaveLength(0);
+  expect(projectPlanning(facts,now).activities.find(a=>a.id==='extraction:1')?.completedAt).toBeNull();
+  expect((await projectWorkflowFacts(other.id)).timelineEvents).toHaveLength(1);
+  await db.insert(auditLogs).values({...event,createdAt:new Date('2026-11-22T12:00:00Z')});
+  facts=await projectWorkflowFacts(p.id);
+  expect(facts.timelineEvents).toHaveLength(1);
+  expect(projectPlanning(facts,now).activities.find(a=>a.id==='extraction:1')?.completedAt).toBe('2026-11-22T12:00:00.000Z');
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.proyectoId,p.id))).toHaveLength(3);
+ });
  it('un handoff formal cierra la lectura del Diagnóstico antiguo sin inventar su fecha de fin',async()=>{
   const specialist=await crearUsuario('especialista'),p=await fixture();
   await db.update(proyectos).set({especialistaId:specialist.id,notificadoJefatura:false}).where(eq(proyectos.id,p.id));
