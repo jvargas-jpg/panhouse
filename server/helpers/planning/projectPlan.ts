@@ -8,6 +8,9 @@ import { instant } from './calendar.js';
 import { policiesFromRows } from './policies.js';
 import { evaluarGateMomentoReunionCreativa } from '../gates.js';
 import { resolverPlazosServicio } from '../../../shared/planificacion.js';
+import {isCrudoChapter,rawChapterScope} from '../../../shared/crudoChapter.js';
+import {isCrudoManuscript} from '../../../shared/crudoManuscript.js';
+import {PRELIMINARY_SLOTS} from '../../../shared/editorialAssets.js';
 
 const iso=(v:Date|string|null|undefined)=>v instanceof Date?v.toISOString():v??null;
 type Overrides=Partial<Record<string,Partial<TimingRule>>>;
@@ -17,6 +20,8 @@ export const policyKey=(service:string,variant:string|null)=>service+':'+(varian
 /** Adapter, not a second workflow: reads the same instances, approvals and gates as the guide. */
 export function projectPlanInput(f:WorkflowFacts,asOf:string,policies:PolicyMap=policiesFromRows(f.policyVersions)):PlanInput {
  const p=f.p,t=f.traceability[0],prep=f.preparation[0],subtype=t?.ingresoServicioSubtipoCrudo??null;
+ const crudo=isCrudoChapter(f.serviceCode,subtype),raw=rawChapterScope(f.chapters,t?.capitulosPactados);
+ const tripa=isCrudoManuscript(f.serviceCode,subtype);
  const rules=serviceRules(f.serviceCode,subtype,{...policies.get(policyKey(f.serviceCode,null)),...policies.get(policyKey(f.serviceCode,subtype))});
  const byCode=new Map(rules.map(r=>[r.code,r])),nodes:ActivityInput[]=[],issues:string[]=[];
  const event=(action:string,entity?:string)=>f.timelineEvents.find(e=>e.accion===action&&(!entity||e.entityId===entity));
@@ -38,21 +43,32 @@ export function projectPlanInput(f:WorkflowFacts,asOf:string,policies:PolicyMap=
  add('production_intake',{...wi('preparacion_inicial'),startedAt:iso(assignment?.asignadoEn),completed:intakeDone,completedAt:intakeDone?iso(prep!.expedienteRevisadoEn):null});
  add('first_contact',{startedAt:iso(assignment?.asignadoEn),completedAt:iso(prep?.primerContactoEn),dependencies:['production_intake'],actorId:assignment?.usuarioId});
  const editing=f.serviceCode!=='SE'&&(f.configuration.some(c=>c.code==='edicion')||['EF','CR','EEC','EET'].includes(f.serviceCode));
- const numbers=new Set([...f.chapters.map(c=>c.numero),...f.extraction.map(e=>e.numero)]);
+ const numbers=new Set(tripa?[]:crudo?raw.numbers:[...f.chapters.map(c=>c.numero),...f.extraction.map(e=>e.numero)]);
+ if(crudo&&!numbers.size)numbers.add(1);
  const exact=t?.capitulosPactados&&/^\d+$/.test(t.capitulosPactados.trim())?Number(t.capitulosPactados):null;
- if(exact&&exact<=500)for(let n=1;n<=exact;n++)numbers.add(n);
- const scopeConfirmed=!editing||!!exact||f.chapters.length>0&&!!p.fechaFeedbackTripa;
+ if(!tripa&&exact&&exact<=500)for(let n=1;n<=exact;n++)numbers.add(n);
+ const scopeConfirmed=tripa?true:crudo?raw.confirmed:!editing||!!exact||f.chapters.length>0&&!!p.fechaFeedbackTripa;
  const chapterEnds:string[]=[];
  if(editing){
   const structureWork=f.works.find(w=>w.tipo==='edicion'&&/estructura/.test(w.businessKey));
   const structureApproval=f.approvals.filter(a=>a.type==='estructura').at(-1);
   const downstream=!!(f.chapters.some(c=>c.fechaEntregaEditor)||f.extraction.some(e=>e.realizada)||p.fechaFeedbackTripa);
-  add('structure',{workItemId:structureWork?.id,startedAt:structureWork?.fechaInicioReal,completedAt:iso(structureApproval?.status==='approved'?structureApproval.decidedAt:structureWork?.fechaFinReal),completed:structureWork?.estado==='completado'||structureApproval?.status==='approved'||downstream,precision:'day'});
+  add('structure',crudo?{label:'Inicio de edición',rule:{...byCode.get('structure')!,duration:0,weight:0,actor:'Especialista'},dependencies:['first_contact'],completed:!!f.editorId&&!!prep?.primerContactoEn}:{workItemId:structureWork?.id,startedAt:structureWork?.fechaInicioReal,completedAt:iso(structureApproval?.status==='approved'?structureApproval.decidedAt:structureWork?.fechaFinReal),completed:structureWork?.estado==='completado'||structureApproval?.status==='approved'||downstream,precision:'day'});
+  if(tripa){
+   const source=nodes.find(n=>n.id==='structure')!;
+   Object.assign(source,{label:'Tripa completa · Entrega del Autor',actorLabel:'Autor',dependencies:['first_contact'],actorId:p.crudoTripaAutor?.submittedBy,startedAt:iso(prep?.primerContactoEn),completed:!!p.crudoTripaAutor,completedAt:p.crudoTripaAutor?.submittedAt??null,precision:'instant'});
+  }
   for(const n of [...numbers].sort((a,b)=>a-b)){
    const c=f.chapters.find(c=>c.numero===n),ex=f.extraction.find(e=>e.numero===n),w=c?work('edicion','capitulo:'+c.id):undefined;
    const exEvent=f.timelineEvents.find(e=>e.accion==='REUNION_EXTRACCION_COMPLETADA'&&(e.detalles as {numero?:number})?.numero===n);
    let predecessor='structure';
-   if(f.serviceCode==='EF'||f.serviceCode==='CR'&&subtype!=='Tripa'||ex){
+   if(crudo){
+    const rule=byCode.get('extraction')!;
+    const previous=f.chapters.find(c=>c.numero===n-1),review=f.approvals.filter(a=>a.editorialReview?.kind==='chapter'&&a.editorialReview.chapterNumber===n-1).sort((a,b)=>b.editorialReview!.version-a.editorialReview!.version)[0];
+    predecessor=add('extraction',{id:'extraction:'+n,label:`Capítulo ${n} · Entrega del Autor`,actorLabel:'Autor',rule:{...rule,actor:'Autor',weight:rule.weight/Math.max(numbers.size,1)},dependencies:n===1?['structure']:[chapterEnds.at(-1)??'structure'],actorId:c?.crudoAutor?.submittedBy,startedAt:n===1?iso(prep?.primerContactoEn):previous&&review?.status==='approved'?iso(review.decidedAt):null,completed:!!c?.crudoAutor,completedAt:c?.crudoAutor?.submittedAt,precision:'instant'});
+    const sourceNode=nodes.find(node=>node.id===predecessor)!;
+    sourceNode.completed=!!c?.crudoAutor;sourceNode.completedAt=c?.crudoAutor?.submittedAt??null;
+   }else if(f.serviceCode==='EF'||ex){
     const rule=byCode.get('extraction')!;
     // Excel assigns one weight to the extraction block. Keep that budget while exposing each real session's provisional clock.
     predecessor=add('extraction',{id:'extraction:'+n,label:'Extracción '+n,rule:{...rule,weight:rule.weight/Math.max(numbers.size,1)},dependencies:['structure'],notBefore:iso(ex?.fechaHora),completed:ex?.realizada,completedAt:iso(exEvent?.createdAt),precision:'instant'});
@@ -81,12 +97,20 @@ export function projectPlanInput(f:WorkflowFacts,asOf:string,policies:PolicyMap=
    }
    chapterEnds.push(end);
   }
-  if(!scopeConfirmed){add('scope_pending',{label:'Confirmar estructura real de capítulos',dependencies:['structure'],blockedReason:'Confirma la cantidad pactada de capítulos para proyectar el alcance completo'});issues.push('Alcance de capítulos sin confirmar: el presupuesto conocido es parcial; no se asumen seis capítulos');}
+  if(!scopeConfirmed){add('scope_pending',{label:crudo?'El Autor debe indicar su último capítulo':'Confirmar estructura real de capítulos',dependencies:['structure'],blockedReason:crudo?'El Autor confirma el último capítulo al entregarlo desde su portal':'Confirma la cantidad pactada de capítulos para proyectar el alcance completo'});issues.push('Alcance de capítulos sin confirmar: el presupuesto conocido es parcial; no se asumen seis capítulos');}
   const kitWork=f.works.find(w=>w.tipo==='edicion'&&/tripa|kit/.test(w.businessKey));
   const kitDelivery=f.deliveries.filter(d=>d.workItemId===kitWork?.id).at(-1);
   const manuscript=f.approvals.filter(a=>['tripa_completa','kit_editorial'].includes(a.type)&&a.status!=='cancelled');
   const first=manuscript[0];
-  add('manuscript_kit',{dependencies:chapterEnds.length?chapterEnds:['structure'],workItemId:kitWork?.id,startedAt:kitWork?.fechaInicioReal,completedAt:iso(kitDelivery?.submittedAt)??iso(first?.requestedAt),completed:!!first||!!p.fechaFeedbackTripa});
+  let manuscriptDependencies=chapterEnds.length?chapterEnds:['structure'];
+  let manuscriptStarted=kitWork?.fechaInicioReal??null;
+  if(tripa){
+   const preliminaries=!!p.crudoTripaAutor?.preliminariesIncluded||PRELIMINARY_SLOTS.every(slot=>(f.authorPreliminarySlots??[]).includes(slot));
+   const readyAt=p.crudoTripaAutor&&preliminaries?(p.crudoTripaAutor.preliminariesIncluded?p.crudoTripaAutor.submittedAt:f.editorialAssets.filter(a=>PRELIMINARY_SLOTS.includes(a.slot)).map(a=>a.createdAt.toISOString()).sort().at(-1)??p.crudoTripaAutor.submittedAt):null;
+   add('author_preliminaries',{processId:'edicion',label:'Preliminares · Entrega del Autor',actorLabel:'Autor',dependencies:['structure'],waiting:true,startedAt:p.crudoTripaAutor?.submittedAt,completed:preliminaries,completedAt:readyAt,precision:'instant'});
+   manuscriptDependencies=['author_preliminaries'];manuscriptStarted=readyAt;
+  }
+  add('manuscript_kit',{label:tripa?'Edición de la tripa completa':byCode.get('manuscript_kit')?.label??'Tripa completa y kit',dependencies:manuscriptDependencies,workItemId:kitWork?.id,startedAt:manuscriptStarted,completedAt:iso(kitDelivery?.submittedAt)??iso(first?.requestedAt),completed:!!first||!!p.fechaFeedbackTripa});
   let previous='manuscript_kit';
   for(const [i,a] of (manuscript.length?manuscript:[null]).entries()){
    const feedback=add('manuscript_feedback',{id:i?'manuscript_feedback:'+a!.id:'manuscript_feedback',dependencies:[previous],workItemId:a?.waitWorkItemId,startedAt:iso(a?.requestedAt),completedAt:iso(a?.decidedAt),completed:!a&&!!p.fechaFeedbackTripa,precision:'instant',waiting:true});
@@ -95,18 +119,20 @@ export function projectPlanInput(f:WorkflowFacts,asOf:string,policies:PolicyMap=
   // Existing downstream gates refer to the latest cycle, not a prior approved revision.
   for(const r of rules)r.dependencies=r.dependencies.map(d=>d==='manuscript_apply'?previous:d==='manuscript_feedback'?nodes.filter(n=>n.rule?.code==='manuscript_feedback').at(-1)!.id:d);
  }
+ const sello=f.serviceCode==='SE';
+ if(sello)add('sello_source',{processId:'correccion',label:'Tripa completa y título · Entrega del Autor',actorLabel:'Autor',dependencies:['first_contact'],waiting:true,startedAt:iso(prep?.primerContactoEn),completed:!!p.selloTripaAutor&&!!p.tituloDefinitivo?.trim(),completedAt:p.selloTripaAutor?.submittedAt,precision:'instant'});
  const correctionIds:string[]=[];
  for(const [i,c] of (f.correction.length?[...f.correction].reverse():[null]).entries()){
   const id=i?'correction:'+c!.id:'correction';
   const base=byCode.get('correction')!;
   const duration=c&&c.alcance!=='tripa_completa'?AUXILIARY_DURATIONS.correctionShort:base.duration;
-  correctionIds.push(add('correction',{id,label:c?`Corrección · ${c.alcance.replaceAll('_',' ')}`:base.label,rule:{...base,duration,weight:duration},dependencies:base.dependencies,workItemId:c?.workItemId,actorId:c?.correctorId,startedAt:iso(c?.asignadoEn)??c?.fechaAsignada,completedAt:iso(c?.entregadoEn)??c?.fechaEntrega,blockedReason:!c?.asignadoEn&&!c?.fechaAsignada&&!c?.fechaEntrega?'Falta asignación formal de Corrector y contrato cuando corresponda':null,precision:c?.asignadoEn?'instant':'day'}));
+  correctionIds.push(add('correction',{id,label:c?`Corrección · ${c.alcance.replaceAll('_',' ')}`:base.label,rule:{...base,duration,weight:duration},dependencies:sello?['sello_source']:base.dependencies,workItemId:c?.workItemId,actorId:c?.correctorId,startedAt:iso(c?.asignadoEn)??c?.fechaAsignada,completedAt:iso(c?.entregadoEn)??c?.fechaEntrega,blockedReason:!c?.asignadoEn&&!c?.fechaAsignada&&!c?.fechaEntrega?'Falta asignación formal de Corrector y contrato cuando corresponda':null,precision:c?.asignadoEn?'instant':'day'}));
  }
  const accepted=f.correction.find(c=>c.alcance==='tripa_completa');
  add('correction_review',{dependencies:correctionIds,workItemId:accepted?.workItemId,startedAt:iso(accepted?.entregadoEn)??accepted?.fechaEntrega,completed:accepted?.resultado==='aprobado',completedAt:accepted?.resultado==='aprobado'?eventTime('CORRECCION_CERRADA',accepted.workItemId):null});
  const creative=f.creative.find(c=>c.tipo==='concepto_portada');
- const creativeGate=evaluarGateMomentoReunionCreativa({servicioCodigo:f.serviceCode,tituloDefinitivo:p.tituloDefinitivo,subtituloDefinitivo:p.subtituloDefinitivo,fechaFeedbackTripa:p.fechaFeedbackTripa});
- add('creative',{workItemId:creative?.workItemId,startedAt:creative?.fechaReunion??creative?.fechaSolicitud,completedAt:creative?.fechaBriefEnviadoAutor,completed:!!creative?.fechaBriefEnviadoAutor,blockedReason:!creative&&!creativeGate.desbloqueado?creativeGate.motivo??'Faltan requisitos editoriales para Creativa':null,precision:'day'});
+ const creativeGate=evaluarGateMomentoReunionCreativa({servicioCodigo:f.serviceCode,tituloDefinitivo:p.tituloDefinitivo,subtituloDefinitivo:p.subtituloDefinitivo,fechaFeedbackTripa:p.fechaFeedbackTripa,selloTripaAutor:p.selloTripaAutor});
+ add('creative',{...(sello?{dependencies:['sello_source']}:{}),workItemId:creative?.workItemId,startedAt:creative?.fechaReunion??creative?.fechaSolicitud,completedAt:creative?.fechaBriefEnviadoAutor,completed:!!creative?.fechaBriefEnviadoAutor,blockedReason:!creative&&!creativeGate.desbloqueado?creativeGate.motivo??'Faltan requisitos editoriales para Creativa':null,precision:'day'});
  const creativeApprovals=f.approvals.filter(a=>['brief_creativo','concepto_portada'].includes(a.type)&&a.status!=='cancelled');
  const proposal=f.proposals.filter(a=>a.direccionCreativaId===creative?.id).at(0);
  let creativeEnd='creative';

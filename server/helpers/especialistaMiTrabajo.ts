@@ -14,7 +14,7 @@ import type { ProjectWorkspaceSummary } from '../../shared/projectWorkspace.js';
 interface ColaPrecargada {
   workspaces?:Map<string,ProjectWorkspaceSummary>;
   trabajos: typeof workItems.$inferSelect[];
-  datos: {id:string;titulo:string|null;subtitulo:string|null;editorId:string|null;feedbackTripa:string|null}[];
+  datos: {id:string;titulo:string|null;subtitulo:string|null;editorId:string|null;feedbackTripa:string|null;selloTripaAutor?:unknown}[];
   casos: typeof decisiones.$inferSelect[];
   activaciones: Map<string,ContextoActivacion[]>;
   preparaciones: typeof preparacionesProyecto.$inferSelect[];
@@ -30,7 +30,7 @@ export async function obtenerColaTrabajoEspecialista(actorId:string,f:FiltrosMiT
   const snapshot=snapshotProporcionado ?? await obtenerDashboardJefatura(ahora,{especialistaId:actorId,...(proyectoScope?{proyectoId:proyectoScope}:{})});
   const activos=snapshot.proyectos.filter(p=>p.especialista?.id===actorId&&['en_proceso','retrasado','pausado','stand_by'].includes(p.estado)),ids=activos.map(p=>p.id),hoy=diaCaracas(ahora);
   const [datos,chapters,corrections,creatives,versions,works,cases,contracts,creativeRequests]=ids.length?await Promise.all([
-    precargada?.datos ?? db.select({id:proyectos.id,titulo:proyectos.tituloDefinitivo,subtitulo:proyectos.subtituloDefinitivo,editorId:proyectos.editorId,feedbackTripa:proyectos.fechaFeedbackTripa}).from(proyectos).where(inArray(proyectos.id,ids)),
+    precargada?.datos ?? db.select({id:proyectos.id,titulo:proyectos.tituloDefinitivo,subtitulo:proyectos.subtituloDefinitivo,editorId:proyectos.editorId,feedbackTripa:proyectos.fechaFeedbackTripa,selloTripaAutor:proyectos.selloTripaAutor}).from(proyectos).where(inArray(proyectos.id,ids)),
     db.select().from(capitulos).where(inArray(capitulos.proyectoId,ids)),
     db.select().from(correcciones).where(inArray(correcciones.proyectoId,ids)),
     db.select().from(direccionesCreativas).where(inArray(direccionesCreativas.proyectoId,ids)),
@@ -87,7 +87,7 @@ export async function obtenerColaTrabajoEspecialista(actorId:string,f:FiltrosMiT
       else if(creativeRequest.estado==='rechazada')add('creativa-rechazada','direccion_creativa','Solicitud creativa rechazada',creativeRequest.motivo??'Consultar el motivo en Solicitudes.',{estado:'bloqueada',blockedBy:creativeRequest.motivo,ctaLabel:null});
     }
     if(!concepto.length&&!creativeRequest) {
-      const gate=evaluarGateMomentoReunionCreativa({tituloDefinitivo:meta.titulo,subtituloDefinitivo:meta.subtitulo,servicioCodigo:p.servicio.codigo,fechaFeedbackTripa:meta.feedbackTripa});
+      const gate=evaluarGateMomentoReunionCreativa({tituloDefinitivo:meta.titulo,subtituloDefinitivo:meta.subtitulo,servicioCodigo:p.servicio.codigo,fechaFeedbackTripa:meta.feedbackTripa,selloTripaAutor:meta.selloTripaAutor});
       add('creativa-solicitar','direccion_creativa','Solicitar reunión creativa',gate.desbloqueado?'Títulos y momento del servicio habilitados':gate.motivo!,{estado:gate.desbloqueado?'pendiente':'bloqueada',blockedBy:gate.desbloqueado?null:gate.motivo!,ctaLabel:gate.desbloqueado?'Solicitar':null});
     }
     for(const c of concepto.filter(c=>!c.fechaCierre)) {

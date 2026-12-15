@@ -1,3 +1,4 @@
+import {entregarSelloDePrueba} from './helpers/fixtures.js';
 import {randomUUID} from 'node:crypto';
 import {afterAll,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
 import {eq} from 'drizzle-orm';
@@ -19,6 +20,7 @@ async function fixture(input:Partial<Process>={},assigned:string|null=leader){
   const p=await crearProyectoDePrueba({especialistaId:specialist,jefeAreaId:manager});
   let [s]=await db.select().from(servicios).where(eq(servicios.codigo,'SE'));if(!s)[s]=await db.insert(servicios).values({codigo:'SE',nombre:'Sello editorial',pesoComplejidad:1,plazoDias:90}).returning();
   await db.update(proyectos).set({servicioId:s!.id,tituloDefinitivo:'Libro QA '+p.codigo,subtituloDefinitivo:'Contexto editorial'}).where(eq(proyectos.id,p.id));
+  await entregarSelloDePrueba(p.id,false);
   const [f]=await db.insert(fichasTrazabilidad).values({proyectoId:p.id}).returning();
   const [wi]=await db.insert(workItems).values({proyectoId:p.id,tipo:'direccion_creativa',businessKey:'concepto_portada',estado:assigned?'en_progreso':'pendiente'}).returning();
   const [dc]=await db.insert(direccionesCreativas).values({proyectoId:p.id,workItemId:wi!.id,...input}).returning();

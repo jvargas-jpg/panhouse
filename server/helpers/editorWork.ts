@@ -153,7 +153,7 @@ export async function obtenerDetalleMiTrabajo(id: string, editorId: string, ahor
   if (item.serviceCode === 'EF' && !item.chapter && item.interventionType === 'default') {
     const [sesiones, solicitudes] = await Promise.all([listarReunionesExtraccion(item.projectId), listarSolicitudesCambioSesion(item.projectId)]);
     if (sesiones.length) {
-      extraction = { allowEarlyCompletion:allowEarlyMeetingCompletion(), sesiones: sesiones.map(s => {
+      extraction = { allowEarlyCompletion:allowEarlyMeetingCompletion(), sesiones: sesiones.filter((s):s is typeof s&{tipo:'estructura'|'capitulo'}=>s.tipo!=='operativa').map(s => {
         const solicitud = solicitudes.find(r => r.reunionId === s.id);
         return { id: s.id, numero: s.numero, tipo: s.tipo, fechaHora: s.fechaHora?.toISOString() ?? null, duracionMinutos: s.duracionMinutos, realizada: s.realizada,
           meetUrl: s.meetUrl, videoUrl: s.videoUrl, notasGeminiUrl: s.notasGeminiUrl,

@@ -14,6 +14,28 @@ const review:EditorialReviewVersion={id:'review',status:'changes_requested',meta
 const guide:EditorialReviewGuide={projectId:'project',title:'Nuestro libro',authors:'Autora',serviceCode:'EF',currentStep:'chapters',blockedReason:null,authorHasAccount:true,chapters:[{number:1,latest:review,history:[review]}],manuscript:null,titles:null,history:[review],selectedTitle:null};
 function render(node:React.ReactElement){const client=new QueryClient();try{return renderToStaticMarkup(<QueryClientProvider client={client}><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>);}finally{client.clear();}}
 describe('Guía del Editor y decisiones del Autor',()=>{
+ it('Crudo Tripa recibe el libro del Autor y omite capítulos, kit y audios como pasos obligatorios',()=>{
+  const g:EditorialReviewGuide={...guide,mode:'crudo_manuscript',serviceCode:'CR',currentStep:'manuscript',chapters:[],history:[],preliminariesComplete:false,rawManuscript:null};
+  let html=render(<EditorGuidedProject guide={g} onBack={()=>{}} onRefetch={async()=>{}}/>);
+  expect(html).toContain('Esperando la tripa completa del Autor');expect(html).not.toContain('Guardar v1 y enviar al Autor');
+  const navigation=html.match(/<ol class="ea-steps"[\s\S]*?<\/ol>/)?.[0]??'';expect(navigation).not.toContain('Capítulos');expect(navigation).not.toContain('Kit editorial');expect(navigation).not.toContain('Audiocapítulos');
+  g.rawManuscript={requestKey:'source',fileId:'original',name:'Tripa.pdf',mimeType:'application/pdf',revisionId:'fixed',submittedAt:'2026-12-15T12:00:00Z',submittedBy:'author',preliminariesIncluded:true};g.preliminariesComplete=true;
+  html=render(<EditorGuidedProject guide={g} onBack={()=>{}} onRefetch={async()=>{}}/>);
+  expect(html).toContain('Descargar tripa original del Autor');expect(html).toContain('El Autor confirmó que todos los preliminares están incluidos');expect(html).toContain('Guardar v1 y enviar al Autor');expect(html).not.toContain('Esperando entrega del Autor');
+  g.rawManuscript.preliminariesIncluded=false;g.preliminariesComplete=false;
+  html=render(<EditorGuidedProject guide={g} onBack={()=>{}} onRefetch={async()=>{}}/>);
+  expect(html).toContain('Esperando los preliminares');expect(html).not.toContain('Guardar v1 y enviar al Autor');
+ });
+ it('Crudo Capítulo espera el original del Autor y habilita editar solo cuando está entregado',()=>{
+  const rawGuide:EditorialReviewGuide={...guide,mode:'crudo_chapter',serviceCode:'CR',scopeConfirmed:false,chapters:[],history:[]};
+  let html=render(<EditorGuidedProject guide={rawGuide} onBack={()=>{}} onRefetch={async()=>{}}/>);
+  expect(html).toContain('Esperando que el Autor entregue el capítulo 1');expect(html).not.toContain('Guardar v1 y enviar al Autor');expect(html).not.toContain('Añadir otro capítulo');
+  rawGuide.chapters=[{number:1,latest:null,history:[],source:{requestKey:'raw',fileId:'original',name:'Original.pdf',mimeType:'application/pdf',revisionId:'fixed',submittedAt:'2026-12-15T12:00:00Z',submittedBy:'author'}}];
+  html=render(<EditorGuidedProject guide={rawGuide} onBack={()=>{}} onRefetch={async()=>{}}/>);
+  expect(html).toContain('Descargar crudo del Autor · Capítulo 1');expect(html).toContain('Guardar v1 y enviar al Autor');
+  html=render(<EditorGuidedProject guide={{...rawGuide,currentStep:'kit',preliminariesComplete:false}} onBack={()=>{}} onRefetch={async()=>{}}/>);
+  expect(html).toContain('Esperando entrega del Autor');expect(html).not.toContain('Seleccionar carpeta del kit');expect(html).toContain('Sinopsis de contraportada');
+ });
  it('el kit completo ofrece Audiocapítulos antes de habilitar el salto a Tripa completa',()=>{
   const approved={...review,status:'approved' as const};
   const html=render(<EditorGuidedProject guide={{...guide,currentStep:'kit',kitComplete:true,chapters:[{number:1,latest:approved,history:[approved]}]}} onBack={()=>{}} onRefetch={async()=>{}}/>);
@@ -49,10 +71,17 @@ describe('Guía del Editor y decisiones del Autor',()=>{
  it('el seguimiento muestra ambas personas y bloquea Continuar hasta aprobar un título',()=>{
   const input={editorName:'Elena',authorName:'Jhosep',sessions:[{numero:1,tipo:'capitulo',realizada:true,videoUrl:'video',notasGeminiUrl:'gemini'}],numbers:[1],assets:KIT_SLOTS.map(slot=>({slot,chapterNumber:null})),reviews:[{status:'approved',editorialReview:{kind:'chapter',chapterNumber:1,version:1},editorialResponse:null},{status:'approved',editorialReview:{kind:'manuscript',version:1},editorialResponse:null}]};
   const pending=render(<EditorialTrackingPanel tracking={editorialTracking(input)} canContinue={false} busy={false} onContinue={()=>{}}/>);
-  expect(pending).toContain('Elena');expect(pending).toContain('Jhosep');expect(pending).toContain('A la espera del título aprobado');expect(pending).toMatch(/<button[^>]*disabled/);
+  expect(pending).toContain('Elena');expect(pending).toContain('Jhosep');expect(pending).toContain('Esperando propuestas de título');expect(pending).toContain('class="editorial-continue" disabled="">Continuar</button>');
+  expect(pending).not.toContain('pg-requirements');expect(pending).not.toContain('<input');expect(pending.match(/<button\b/g)).toHaveLength(1);
+  const prematurelyEnabled=render(<EditorialTrackingPanel tracking={editorialTracking(input)} canContinue busy={false} onContinue={()=>{}}/>);
+  expect(prematurelyEnabled).toContain('class="editorial-continue" disabled="">Continuar</button>');
   const tracking=editorialTracking({...input,reviews:[...input.reviews,{status:'approved',editorialReview:{kind:'titles',version:1},editorialResponse:{selectedTitle:'El gran viaje'}}]});
   const done=render(<EditorialTrackingPanel tracking={tracking} canContinue busy={false} onContinue={()=>{}}/>);
-  expect(done).toContain('value="El gran viaje"');expect(done.match(/Completada fase/g)).toHaveLength(2);expect(done).not.toMatch(/<button[^>]*disabled/);
+  expect(done).toContain('class="editorial-continue is-ready">Continuar</button>');expect(done.match(/Completada fase/g)).toHaveLength(2);expect(done).not.toMatch(/<button[^>]*disabled/);
+  const continuing=render(<EditorialTrackingPanel tracking={tracking} canContinue busy onContinue={()=>{}}/>);
+  expect(continuing).toContain('disabled="">Continuando…</button>');
+  const blocked=render(<EditorialTrackingPanel tracking={tracking} canContinue={false} busy={false} onContinue={()=>{}}/>);
+  expect(blocked).toContain('class="editorial-continue" disabled="">Continuar</button>');
  });
  it('muestra el feedback descargable y permite subir v3 conservando el historial',()=>{
    const html=render(<EditorGuidedProject guide={guide} onBack={()=>{}} onRefetch={async()=>{}}/>);

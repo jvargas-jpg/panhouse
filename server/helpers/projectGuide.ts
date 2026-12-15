@@ -18,6 +18,9 @@ import {manuscriptJourneyState} from '../../shared/designJourneyState.js';
 import {designHandoffStage} from './designHandoff.js';
 import { INITIAL_PREPARATION_DOCUMENTS } from '../../shared/preparationDocuments.js';
 import {editorialTracking} from '../../shared/editorialAssets.js';
+import {isCrudoChapter,rawChapterScope} from '../../shared/crudoChapter.js';
+import {isCrudoManuscript} from '../../shared/crudoManuscript.js';
+import {PRELIMINARY_SLOTS} from '../../shared/editorialAssets.js';
 
 // Escritura Fantasma (EF): reuniones de extracción, sub-paso de Preparación
 // Inicial antes de poder solicitar Editor. Otros servicios (EEC, etc.) no
@@ -36,7 +39,7 @@ export function guideProcesses(f: WorkflowFacts, activations: ContextoActivacion
  if(f.designHandoffs.some(h=>h.journey&&h.layoutDesignId))types.delete('calidad');
  const hasSpecialist=f.assignments.some(a=>a.tipo==='especialista'&&!a.workItemId) ? f.assignments.some(a=>a.tipo==='especialista'&&!a.workItemId&&!a.finalizadoEn) : !!f.p.especialistaId;
  if(hasSpecialist)types.add('preparacion_inicial'); else types.delete('preparacion_inicial');
- if(f.serviceCode==='SE'&&!f.works.some(w=>w.tipo==='edicion'))types.delete('edicion');
+ if(f.serviceCode==='SE')types.delete('edicion');
  return [...types].map(tipo=>{
   const owner=PROCESOS_OPERATIVOS[tipo];
   const works=f.works.filter(w=>w.tipo===tipo);
@@ -176,11 +179,11 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
    waitingSince=waiting==='Corrector externo'?assignedAt:waiting==='Talento Humano'?iso(contract?.requestedAt):requestedAt; dueAt=iso(c?.dueAt);
    if(c?.controlCambiosUrl) delivery={receivedAt:iso(c.entregadoEn??c.fechaEntrega),url:c.controlCambiosUrl,label:external?'Tripa revisada':'Word con control de cambios'};
    if(external||!c){
-    const approved=facts.approvals.some(r=>r.status==='approved'&&r.editorialReview?.kind==='manuscript');
-    requirements=external?[req('contract','Talento Humano confirmó el envío del contrato',external.hrConfirmedAt,'external_correction_contracts'),req('reviewed','Tripa revisada recibida',external.files.reviewed,'external_correction_contracts'),req('corrected','Tripa corregida recibida',external.files.corrected,'external_correction_contracts'),req('complete','El corrector completó y envió la entrega',external.completedAt,'external_correction_contracts')]:[req('manuscript','Tripa completa aprobada por el Autor',approved,'approval_requests'),req('title','Título definitivo aprobado',facts.p.tituloDefinitivo,'proyectos'),req('complete','El corrector completó y envió la entrega',false,'external_correction_contracts')];
-    complete=!!external?.completedAt;waiting=external?external.hrConfirmedAt?complete?null:'Corrector externo':'Talento Humano':null;canAct=!external&&approved&&!!facts.p.tituloDefinitivo;
+    const sello=facts.serviceCode==='SE',approved=sello?!!facts.p.selloTripaAutor:facts.approvals.some(r=>r.status==='approved'&&r.editorialReview?.kind==='manuscript');
+    requirements=external?[req('contract','Talento Humano confirmó el envío del contrato',external.hrConfirmedAt,'external_correction_contracts'),req('reviewed','Tripa revisada recibida',external.files.reviewed,'external_correction_contracts'),req('corrected','Tripa corregida recibida',external.files.corrected,'external_correction_contracts'),req('complete','El corrector completó y envió la entrega',external.completedAt,'external_correction_contracts')]:[req('manuscript',sello?'Tripa completa entregada por el Autor':'Tripa completa aprobada por el Autor',approved,sello?'proyectos.sello_tripa_autor':'approval_requests'),req('title',sello?'Título definitivo proporcionado por el Autor':'Título definitivo aprobado',facts.p.tituloDefinitivo?.trim(),'proyectos'),req('complete','El corrector completó y envió la entrega',false,'external_correction_contracts')];
+    complete=!!external?.completedAt;waiting=external?external.hrConfirmedAt?complete?null:'Corrector externo':'Talento Humano':null;canAct=!external&&approved&&!!facts.p.tituloDefinitivo?.trim();if(sello&&!external&&!canAct)waiting='Autor';
     currentStep=complete?'Corrección completada':external?.hrConfirmedAt?'Contrato enviado · Corrección en proceso':external?'Esperando confirmación de contrato enviado':'Solicitar contrato de Corrección';
-    instruction=external?.hrConfirmedAt?'Comparte el enlace con el corrector. La guía avanza cuando entregue las versiones revisada y corregida y pulse Completar y enviar.':external?'La solicitud fue enviada a Talento Humano. Esperamos su confirmación mediante el enlace.':'Completa el contrato; la tripa aprobada, su título, Autor y páginas se toman automáticamente.';
+    instruction=external?.hrConfirmedAt?'Comparte el enlace con el corrector. La guía avanza cuando entregue las versiones revisada y corregida y pulse Completar y enviar.':external?'La solicitud fue enviada a Talento Humano. Esperamos su confirmación mediante el enlace.':sello&&!approved?'El Autor debe entregar la tripa completa y el título desde su portal.':sello?'Completa el contrato; la tripa y el título entregados por el Autor se toman automáticamente.':'Completa el contrato; la tripa aprobada, su título, Autor y páginas se toman automáticamente.';
     action=!external?{kind:'correction_start',label:currentStep}:null;requestedAt=iso(external?.createdAt);assignedAt=iso(external?.hrConfirmedAt);waitingSince=waiting?iso(external?.hrConfirmedAt??external?.createdAt):null;
    }
    if(!external&&decision?.status==='informacion_solicitada'){
@@ -190,7 +193,7 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
    }
   } else if (process.tipo === 'direccion_creativa') {
    const c = facts.creative.find(c=>c.tipo==='concepto_portada');
-   const gate = evaluarGateMomentoReunionCreativa({ servicioCodigo: facts.serviceCode, tituloDefinitivo: facts.p.tituloDefinitivo, subtituloDefinitivo: facts.p.subtituloDefinitivo, fechaFeedbackTripa: facts.p.fechaFeedbackTripa });
+   const gate = evaluarGateMomentoReunionCreativa({ servicioCodigo: facts.serviceCode, tituloDefinitivo: facts.p.tituloDefinitivo, subtituloDefinitivo: facts.p.subtituloDefinitivo, fechaFeedbackTripa: facts.p.fechaFeedbackTripa,selloTripaAutor:facts.p.selloTripaAutor });
    requirements = [req('title','Título definitivo confirmado',facts.p.tituloDefinitivo,'proyectos'),req('moment',gate.motivo ?? 'Hito editorial para reunión creativa',gate.desbloqueado,'evaluarGateMomentoReunionCreativa')];
    complete = creativeReady(facts);
    if(facts.guidedCreative.some(w=>w.requestId===c?.id)){
@@ -199,7 +202,7 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
    }
    const creativeRequest = requests.find(r=>r.tipo==='creativa' && ['pendiente','en_revision'].includes(r.estado));
    const proposal=facts.proposals.filter(p=>p.direccionCreativaId===c?.id).sort((a,b)=>b.createdAt.getTime()-a.createdAt.getTime())[0];
-   waiting = c?.fechaBriefEnviadoAutor && !c.fechaBriefAprobadoAutor ? 'Autor' : c?.fechaBriefAprobadoAutor && proposal ? !proposal.fechaAprobadaRrpp?'RRPP':proposal.fechaEnviadaAutor&&!proposal.fechaAprobadaAutor?'Autor':proposal.fechaAprobadaAutor&&!complete?'Líder Creativo':null : c && (!c.briefEnlace || c.fechaBriefAprobadoAutor && !complete) || !c && creativeRequest ? 'Líder Creativo' : null;
+   waiting = facts.serviceCode==='SE'&&!facts.p.selloTripaAutor?'Autor':c?.fechaBriefEnviadoAutor && !c.fechaBriefAprobadoAutor ? 'Autor' : c?.fechaBriefAprobadoAutor && proposal ? !proposal.fechaAprobadaRrpp?'RRPP':proposal.fechaEnviadaAutor&&!proposal.fechaAprobadaAutor?'Autor':proposal.fechaAprobadaAutor&&!complete?'Líder Creativo':null : c && (!c.briefEnlace || c.fechaBriefAprobadoAutor && !complete) || !c && creativeRequest ? 'Líder Creativo' : null;
    canAct = !complete && !waiting && requirements.every(r=>r.satisfied);
    currentStep = !c ? 'Solicitar reunión creativa' : !c.reunionRealizada ? 'Coordinar reunión creativa' : !c.fechaBriefEnviadoAutor ? 'Enviar brief al Autor' : !c.fechaBriefAprobadoAutor ? 'Esperar aprobación del brief' : 'Coordinar aprobación del concepto';
    if(proposal&&c?.fechaBriefAprobadoAutor) currentStep=!proposal.fechaAprobadaRrpp?'Esperar revisión del concepto por RRPP':!proposal.fechaEnviadaAutor?'Enviar concepto al Autor':!proposal.fechaAprobadaAutor?'Esperar aprobación del concepto por el Autor':'Recibir recursos creativos';
@@ -319,11 +322,14 @@ export async function projectGuide(id: string, data: Context, actor: { id: strin
    }
   }
   let tracking:GuidePath['editorialTracking'];
-  if(process.tipo==='edicion'&&facts.editorId&&facts.serviceCode==='EF'&&(facts.approvals.some(r=>r.editorialReview)||facts.extraction.some(s=>!s.realizada||!s.videoUrl||!s.notasGeminiUrl)||facts.extraction.length>0&&!facts.chapters.length||facts.editorialAssets.length)){
-   const numbers=[...new Set([...facts.chapters.map(c=>c.numero),...facts.extraction.filter(s=>s.tipo!=='estructura').map(s=>s.numero)])].sort((a,b)=>a-b);
-   tracking=editorialTracking({editorName:facts.participants.find(p=>p.id===facts.editorId)?.nombre??'Editor asignado',authorName:facts.authorName??'Autor',sessions:facts.extraction,numbers,assets:facts.editorialAssets,reviews:facts.approvals});
+  const crudo=isCrudoChapter(facts.serviceCode,facts.traceability[0]?.ingresoServicioSubtipoCrudo);
+  const tripa=isCrudoManuscript(facts.serviceCode,facts.traceability[0]?.ingresoServicioSubtipoCrudo);
+  if(process.tipo==='edicion'&&facts.editorId&&(crudo||tripa||facts.serviceCode==='EF'&&(facts.approvals.some(r=>r.editorialReview)||facts.extraction.some(s=>!s.realizada||!s.videoUrl||!s.notasGeminiUrl)||facts.extraction.length>0&&!facts.chapters.length||facts.editorialAssets.length))){
+   const raw=rawChapterScope(facts.chapters,facts.traceability[0]?.capitulosPactados);
+   const numbers=crudo?raw.numbers:[...new Set([...facts.chapters.map(c=>c.numero),...facts.extraction.filter(s=>s.tipo!=='estructura').map(s=>s.numero)])].sort((a,b)=>a-b);
+   tracking=editorialTracking({...(crudo?{mode:'crudo_chapter' as const,scopeConfirmed:raw.confirmed,rawChapters:facts.chapters.map(c=>({number:c.numero,received:!!c.crudoAutor,started:!!c.fechaInicioEditor}))}:{}),...(tripa?{mode:'crudo_manuscript' as const,rawManuscript:facts.p.crudoTripaAutor,preliminariesComplete:!!facts.p.crudoTripaAutor?.preliminariesIncluded||PRELIMINARY_SLOTS.every(slot=>(facts.authorPreliminarySlots??[]).includes(slot))}:{}),editorName:facts.participants.find(p=>p.id===facts.editorId)?.nombre??'Editor asignado',authorName:facts.authorName??'Autor',sessions:facts.extraction,numbers,assets:facts.editorialAssets,reviews:facts.approvals});
    requirements=[req('editor','Editor asignado por Jefatura de Edición',facts.editorId,'project_assignments'),...tracking.requirements.map((r,i)=>req('editorial-'+i,r.label,r.satisfied,'approval_requests / editorial_assets / reuniones_extraccion'))];
-   complete=tracking.complete&&!!facts.editorId;waiting=complete?null:'Editor';canAct=false;
+   complete=tracking.complete&&!!facts.editorId;waiting=complete?null:/Esperando.*(?:Autor|aprobación|elección)|Esperando entrega de capítulo/i.test(tracking.editorStatus)?'Autor':'Editor';canAct=false;
    currentStep=complete?'Edición completada':tracking.editorStatus;
    instruction=complete?'El Autor aprobó el título definitivo. Continúa con el siguiente proceso.':'El Editor y el Autor están trabajando en las entregas. Aquí puedes seguir su avance real.';
    action=null;

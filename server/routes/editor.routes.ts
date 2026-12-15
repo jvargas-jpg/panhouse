@@ -14,6 +14,8 @@ import { getEditorialReviewGuide, submitEditorialReview, submitEditorialReviewSc
 import { AuthorPortalError } from '../helpers/authorPortal.js';
 import { DriveIntegrationError } from '../modules/integrations/google-drive/errors.js';
 import {setupEditorialFolders,uploadEditorialAsset,editorialAssetUploadSchema} from '../helpers/editorialAssets.js';
+import {rawChapterContent} from '../helpers/crudoChapters.js';
+import {rawManuscriptContent} from '../helpers/crudoManuscript.js';
 const idSchema=z.object({id:z.string().uuid()});
 export async function editorRoutes(app: FastifyInstance) {
   const self={preHandler:[requireAuth,requireRole('editor')]};
@@ -27,6 +29,14 @@ export async function editorRoutes(app: FastifyInstance) {
     }
   };
   app.get('/proyectos/:id/guia',self,async(req,reply)=>reviewCommand(reply,()=>getEditorialReviewGuide(idSchema.parse(req.params).id,req.user!)));
+  app.get('/proyectos/:id/tripa-original',self,async(req,reply)=>reviewCommand(reply,async()=>{
+    const file=await rawManuscriptContent(idSchema.parse(req.params).id,req.user!);
+    return reply.header('Cache-Control','no-store').header('X-Content-Type-Options','nosniff').header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`).type(file.mimeType).send(file.content);
+  }));
+  app.get('/proyectos/:id/crudos/:number',self,async(req,reply)=>reviewCommand(reply,async()=>{
+    const p=z.object({id:z.string().uuid(),number:z.coerce.number().int().min(1).max(200)}).parse(req.params),file=await rawChapterContent(p.id,p.number,req.user!);
+    return reply.header('Cache-Control','no-store').header('X-Content-Type-Options','nosniff').header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`).type(file.mimeType).send(file.content);
+  }));
   app.post('/proyectos/:id/audiocapitulos/continuar',self,async(req,reply)=>reviewCommand(reply,()=>{z.object({}).strict().parse(req.body??{});return continueEditorialAudio(idSchema.parse(req.params).id,req.user!);}));
   app.post('/proyectos/:id/preparar-edicion',self,async(req,reply)=>reviewCommand(reply,()=>setupEditorialFolders(idSchema.parse(req.params).id,req.user!)));
   app.post('/proyectos/:id/documentos',{...self,bodyLimit:70_100_000},async(req,reply)=>reviewCommand(reply,()=>uploadEditorialAsset(idSchema.parse(req.params).id,editorialAssetUploadSchema.parse(req.body),req.user!)));

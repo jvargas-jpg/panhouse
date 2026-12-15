@@ -143,14 +143,9 @@ export function evaluarGateRevisionPreviaCorreccion(datos: DatosGateRevisionPrev
 }
 
 export interface DatosGateMomentoReunionCreativa extends DatosGateTituloAprobado {
-  // 'CR' (Crudo) y 'EF' (Escritura fantasma/Ghost) comparten el mismo
-  // momento real (Manual, actualización de reuniones: "En servicios de
-  // crudo y ghost, debe solicitarse junto con el feedback de tripa
-  // completa"); 'SE' (Sello editorial) se programa desde el ingreso,
-  // sin depender de ese feedback ("al momento del ingreso del autor se
-  // coordina la reunión operativa y, en ese mismo espacio, se programa
-  // la creativa"). Cualquier otro código se trata como Sello (sin
-  // dependencia adicional) — no hay evidencia de un tercer régimen.
+  selloTripaAutor?:unknown;
+  // Crudo/Ghost esperan el feedback editorial. En Sello, el Autor
+  // entrega directamente la tripa y el título, sin etapa de Edición.
   servicioCodigo: string | null | undefined;
   fechaFeedbackTripa: string | null | undefined;
 }
@@ -162,10 +157,10 @@ const CODIGOS_SERVICIO_CON_FEEDBACK_TRIPA_REQUERIDO = ['CR', 'EF'];
 // durante la preparación creativa o indicar que no corresponde.
 // Crudo/Ghost suman una segunda
 // condición real: no puede solicitarse antes del feedback de tripa
-// completa (proyectos.fechaFeedbackTripa, ya registrado por 5A). Sello
-// no tiene esa segunda condición — confirmado contra el Manual, no
-// asumido por omisión.
+// completa (proyectos.fechaFeedbackTripa, ya registrado por 5A).
+// Sello requiere su entrega de origen del Autor en lugar de feedback editorial.
 export function evaluarGateMomentoReunionCreativa(datos: DatosGateMomentoReunionCreativa): ResultadoGate {
+  if(datos.servicioCodigo==='SE'&&!datos.selloTripaAutor)return {desbloqueado:false,motivo:'El Autor debe entregar la tripa completa y el título para Sello Editorial'};
   // Creative intake records whether the subtitle is pending, absent, or supplied.
   if (!datos.tituloDefinitivo?.trim()) return {desbloqueado:false,motivo:'El título definitivo todavía no está confirmado'};
 

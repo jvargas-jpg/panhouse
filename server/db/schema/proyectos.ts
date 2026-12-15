@@ -1,4 +1,6 @@
-import { boolean, date, numeric, pgTable, primaryKey, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import { boolean, date, jsonb, numeric, pgTable, primaryKey, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import type {RawManuscriptSubmission} from '../../../shared/crudoManuscript.js';
+import type {SelloAuthorSource} from '../../../shared/selloSource.js';
 import { autores } from './autores.js';
 import { colecciones, presupuestos, unidades } from './catalogos.js';
 import { categoriaStandByEnum, estadoProyectoEnum } from './enums.js';
@@ -32,6 +34,8 @@ export const proyectos = pgTable('proyectos', {
   // reparte el proyecto completo a un editor.
   editorId: uuid('editor_id').references(() => users.id, { onDelete: 'set null' }),
   audiocapitulosContinuadoEn: timestamp('audiocapitulos_continuado_en', { withTimezone: true }),
+  crudoTripaAutor: jsonb('crudo_tripa_autor').$type<RawManuscriptSubmission>(),
+  selloTripaAutor: jsonb('sello_tripa_autor').$type<SelloAuthorSource>(),
   subtituloEstado: text('subtitulo_estado').$type<'pending'|'none'|'custom'>(),
 
   // --- NUEVOS ROLES (Alineados a Matriz IA) ---

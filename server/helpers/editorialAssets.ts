@@ -1,9 +1,9 @@
 import {and,desc,eq,isNull,sql} from 'drizzle-orm';
 import {z} from 'zod';
 import {db} from '../db/client.js';
-import {approvalRequests,editorialAssets,projectAssignments,projectDriveFolders,projectDriveWorkspaces,proyectos,reunionesExtraccion,servicios} from '../db/schema/index.js';
-import {EDITORIAL_SLOTS,KIT_SLOTS,type EditorialAssetSlot} from '../../shared/editorialAssets.js';
-import {ensure,portalAudit} from './authorPortal.js';
+import {approvalRequests,editorialAssets,projectAssignments,projectDriveFolders,projectDriveWorkspaces,proyectos,reunionesExtraccion,servicios,users} from '../db/schema/index.js';
+import {EDITORIAL_SLOTS,KIT_SLOTS,PRELIMINARY_SLOTS,type EditorialAssetSlot} from '../../shared/editorialAssets.js';
+import {ensure,portalAudit,portalProject} from './authorPortal.js';
 import {withCorporateDrive,type CorporateDriveOperation} from '../modules/integrations/google-drive/corporate.js';
 import type {ProjectDriveStorageProvider} from '../modules/integrations/google-drive/provider.js';
 import type {AuthenticatedUser} from './session.js';
@@ -43,11 +43,31 @@ export async function setupEditorialFolders(projectId:string,actor:Authenticated
  });
 }
 export async function listEditorialAssets(projectId:string){return db.select().from(editorialAssets).where(eq(editorialAssets.projectId,projectId)).orderBy(desc(editorialAssets.createdAt),desc(editorialAssets.id));}
-export async function kitReady(projectId:string,tx:typeof db|Tx=db){const assets=await tx.select({slot:editorialAssets.slot}).from(editorialAssets).where(eq(editorialAssets.projectId,projectId));return KIT_SLOTS.every(slot=>assets.some(a=>a.slot===slot));}
+export async function kitReady(projectId:string,tx:typeof db|Tx=db){
+ const {crudoChapterContext}=await import('./crudoChapters.js'),context=await crudoChapterContext(projectId,tx);
+ const assets=await tx.select({slot:editorialAssets.slot,role:users.rol}).from(editorialAssets).innerJoin(users,eq(users.id,editorialAssets.uploadedBy)).where(eq(editorialAssets.projectId,projectId));
+ return KIT_SLOTS.every(slot=>assets.some(a=>a.slot===slot&&(!context.applies||!PRELIMINARY_SLOTS.includes(slot)||a.role==='autor')));
+}
 export async function uploadEditorialAsset(projectId:string,input:z.infer<typeof editorialAssetUploadSchema>,actor:AuthenticatedUser,operate:CorporateDriveOperation=withCorporateDrive){
- input=editorialAssetUploadSchema.parse(input);if(input.omitUpload)assertDevelopmentFileOmission();await assertEditorialOwner(projectId,actor);
+ input=editorialAssetUploadSchema.parse(input);if(input.omitUpload)assertDevelopmentFileOmission();
+ const author=actor.rol==='autor';
+ const {rawChapterScopeFor}=await import('./crudoChapters.js');
+ const {crudoManuscriptContext}=await import('./crudoManuscript.js');
+ const authorize=async(tx:typeof db|Tx=db,lock=false)=>{
+  const p=author?await portalProject(projectId,actor,tx,lock):await assertEditorialOwner(projectId,actor,tx,lock);
+  const scope=await rawChapterScopeFor(projectId,tx);
+  const tripa=await crudoManuscriptContext(projectId,tx);
+  if(author){
+   ensure((scope.applies||tripa.applies)&&PRELIMINARY_SLOTS.includes(input.slot),'Solo puedes entregar los preliminares de tu proyecto Crudo',403);
+   ensure(input.chapterNumber===undefined,'Los preliminares corresponden al libro completo',400);
+   if(scope.applies)ensure(scope.confirmed&&scope.numbers.length>0&&scope.numbers.every(n=>scope.chapters.some(c=>c.numero===n&&c.crudoAutor)),'Entrega todos tus capítulos y confirma el último antes de enviar los preliminares');
+   if(tripa.applies)ensure(!tripa.source?.preliminariesIncluded,'Los preliminares ya están incluidos en la tripa entregada');
+  }else if(scope.applies||tripa.applies)ensure(!PRELIMINARY_SLOTS.includes(input.slot),'Los preliminares de Crudo los entrega el Autor',403);
+  return p;
+ };
+ await authorize();
  return operate(async({integration,storage})=>db.transaction(async tx=>{
-  const p=await assertEditorialOwner(projectId,actor,tx,true);const {projectBlocked}=await import('./editorialReview.js');ensure(!await projectBlocked(p,tx),'El proyecto está cerrado, bloqueado o en pausa');
+  const p=await authorize(tx,true);const {projectBlocked}=await import('./editorialReview.js');ensure(!await projectBlocked(p,tx),'El proyecto está cerrado, bloqueado o en pausa');
   const [retry]=await tx.select().from(editorialAssets).where(and(eq(editorialAssets.projectId,projectId),eq(editorialAssets.requestKey,input.requestKey)));if(retry){ensure(retry.slot===input.slot&&retry.chapterNumber===(input.chapterNumber??null),'La clave corresponde a otra entrega');return retry;}
   const sessions=await tx.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId,projectId));
   const decisions=await tx.select().from(approvalRequests).where(eq(approvalRequests.projectId,projectId));
@@ -95,4 +115,11 @@ export async function uploadEditorialAsset(projectId:string,input:z.infer<typeof
   await portalAudit(tx,actor.id,projectId,input.omitUpload?'EDICION_DOCUMENTO_OMITIDO_DESARROLLO':'EDICION_DOCUMENTO_CARGADO',asset!.id,{slot:input.slot,version,chapterNumber:input.chapterNumber,approvedChapterVersion:approvedVersion});
   await tx.execute(sql`select pg_notify('panhouse_author_portal',${JSON.stringify({projectId})})`);return asset!;
  }));
+}
+export async function authorPreliminaryContent(projectId:string,assetId:string,actor:AuthenticatedUser){
+ ensure(actor.rol==='autor','Acceso no autorizado',403);await portalProject(projectId,actor);
+ const [asset]=await db.select().from(editorialAssets).where(and(eq(editorialAssets.id,assetId),eq(editorialAssets.projectId,projectId)));
+ ensure(asset&&PRELIMINARY_SLOTS.includes(asset.slot),'Documento no encontrado',404);
+ const source=await withCorporateDrive(async({storage})=>readEditorialDriveSource(`https://drive.google.com/file/d/${asset.driveFileId}/view`,storage,50*1024**2));
+ return {name:asset.name,mimeType:asset.mimeType,content:Buffer.from(source.contentBase64,'base64')};
 }

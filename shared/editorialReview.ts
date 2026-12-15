@@ -25,6 +25,11 @@ export interface EditorialReviewVersion {
   file: { name: string; url: string } | null;
 }
 export interface EditorialReviewGuide {
+  mode?: 'crudo_chapter' | 'crudo_manuscript';
+  rawManuscript?: import('./crudoManuscript.js').RawManuscriptSubmission | null;
+  scopeConfirmed?: boolean;
+  rawChaptersComplete?: boolean;
+  preliminariesComplete?: boolean;
   projectId: string;
   title: string;
   authors: string;
@@ -35,7 +40,7 @@ export interface EditorialReviewGuide {
   audioStepContinuedAt?:string|null;
   blockedReason: string | null;
   authorHasAccount: boolean;
-  chapters: { number: number; latest: EditorialReviewVersion | null; history: EditorialReviewVersion[] }[];
+  chapters: { number: number; source?: import('./crudoChapter.js').RawChapterSubmission | null; latest: EditorialReviewVersion | null; history: EditorialReviewVersion[] }[];
   manuscript: EditorialReviewVersion | null;
   titles: EditorialReviewVersion | null;
   history: EditorialReviewVersion[];

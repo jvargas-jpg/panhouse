@@ -1,3 +1,4 @@
+import {entregarSelloDePrueba} from './helpers/fixtures.js';
 import {randomUUID} from 'node:crypto';
 import {Readable} from 'node:stream';
 import {beforeAll,afterAll,beforeEach,describe,it,expect,vi} from 'vitest';
@@ -31,6 +32,7 @@ async function fixture(){
  const author=await crearUsuario('autor',p.autorId);await db.insert(fichasTrazabilidad).values({proyectoId:p.id});
  const actor=(u:typeof author):AuthenticatedUser=>({id:u.id,rol:u.rol,autorId:u.autorId,nombre:u.nombre,email:u.email});
  const actors={especialista:actor(specialist),lider_creativo:actor(leader),autor:actor(author),rrpp:actor(rrpp),foreign:actor(foreign)};
+ await entregarSelloDePrueba(p.id);
  const id=await createCreativeMeetingRequest(p.id,specialist.id,{meetingAt:'2026-11-01T14:00:00Z',hasBrandManual:false,socialNetworks:{},synopsis:'Una historia sobre la identidad y la memoria.',subtitleMode:'none',references:[]});await decideCreativeRequest(id,leader.id,'accept');
  const [savedIntegration]=await db.insert(externalIntegrations).values({provider:'google_drive',status:'connected',encryptedRefreshToken:'mock'}).returning();integration=savedIntegration!;
  const [ws]=await db.insert(projectDriveWorkspaces).values({projectId:p.id,integrationId:integration.id,storageContextId:integration.storageContextId,projectsRootFolderId:'root',rootFolderId:'project',rootFolderUrl:'https://drive.google.com/drive/folders/project',templateKey:'SE',templateVersion:'1',plan:[],status:'READY',readyAt:new Date()}).returning();

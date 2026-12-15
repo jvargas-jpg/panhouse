@@ -163,7 +163,7 @@ export async function obtenerCommandCenter(id: string, actor: ActorFicha): Promi
     } else if (salud && actor.rol === 'especialista') {
       atencion.length=0;
       const cola=await obtenerColaTrabajoEspecialista(actor.id,{tab:'pendientes',search:'',page:1,pageSize:50},new Date(),id,snapshot,{
-        trabajos:rows.map(r=>r.item),datos:[{id:p.id,titulo:p.tituloDefinitivo,subtitulo:p.subtituloDefinitivo,editorId:p.editorId,feedbackTripa:p.fechaFeedbackTripa}],
+        trabajos:rows.map(r=>r.item),datos:[{id:p.id,titulo:p.tituloDefinitivo,subtitulo:p.subtituloDefinitivo,editorId:p.editorId,feedbackTripa:p.fechaFeedbackTripa,selloTripaAutor:p.selloTripaAutor}],
         casos:cases,activaciones,preparaciones,asignaciones:assignments.filter(a=>a.tipo==='especialista'),workspaces:workspaceMap,
       });
       atencion.push(...cola.items.map(i=>({id:i.id,titulo:i.accion,detalle:i.detalle,proceso:i.proceso,href:i.href,editarContexto:i.editarContexto})));
@@ -194,7 +194,7 @@ export async function obtenerCommandCenter(id: string, actor: ActorFicha): Promi
       { key: 'rrpp', label: 'Entrega de RRPP a Jefatura', value: p.notificadoJefatura ? 'Registrada · ver Actividad' : 'Sin entrega registrada', source: 'proyectos.notificadoJefatura', editable: false },
       { key: 'asignacion', label: 'Asignación del Especialista', value: assigned?.asignadoEn.toISOString() ?? (p.especialistaId ? 'Asignación anterior sin fecha auditada' : 'Pendiente'), source: 'project_assignments.asignadoEn', editable: false },
     ],
-    datosEditoriales: { titulo: p.tituloDefinitivo, subtitulo: p.subtituloDefinitivo, manuscritoUrl: p.manuscritoUrl },
+    datosEditoriales: { titulo: p.tituloDefinitivo, subtitulo: p.subtituloDefinitivo, manuscritoUrl: p.manuscritoUrl,authorSuppliesTitle:salud?.servicio.codigo==='SE' },
     procesos, capabilities: { supervisar: actor.rol === 'jefe_area', registrarAvance: actor.rol === 'especialista' && activos.includes(p.estado) },
     administracion: [
       { key: 'contratoFirmado', label: 'Contrato firmado', value: p.contratoFirmado, source: 'proyectos.contratoFirmado', editable: false },

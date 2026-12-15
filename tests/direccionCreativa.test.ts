@@ -1,3 +1,4 @@
+import {entregarSelloDePrueba} from './helpers/fixtures.js';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -30,6 +31,7 @@ async function crearProyectoConServicio(codigoServicio: string, especialistaId: 
   // (fixture de inserción directa) no la crea, a diferencia de POST
   // /api/proyectos real.
   await crearFichaTrazabilidad(proyecto.id);
+  if(codigoServicio==='SE')await entregarSelloDePrueba(proyecto.id,false);
   return proyecto;
 }
 
@@ -86,7 +88,7 @@ describe('Fase 5C — Dirección Creativa', () => {
       await app.close();
     });
 
-    it('Sello (SE): permite con solo el título, sin depender de feedback de tripa', async () => {
+    it('Sello (SE): permite con tripa y título del Autor, sin feedback editorial', async () => {
       const app = crearAppDePrueba();
       await app.ready();
       const cookie = await registrarYLoguear(app, 'especialista');

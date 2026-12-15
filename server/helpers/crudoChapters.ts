@@ -13,6 +13,9 @@ import {sincronizarCapituloEditorial} from './editorialInterventions.js';
 import {isCrudoChapter,rawChapterScope,type EditorialWelcomeMeeting,type RawChapterSubmission} from '../../shared/crudoChapter.js';
 import {omittedFileId} from '../../shared/developmentFiles.js';
 import {assertDevelopmentFileOmission} from './developmentFiles.js';
+import {listEditorialAssets} from './editorialAssets.js';
+import {PRELIMINARY_SLOTS} from '../../shared/editorialAssets.js';
+import type {CrudoAuthorProgress} from '../../shared/crudoChapter.js';
 
 export async function crudoChapterContext(projectId:string,client:typeof db|Tx=db){
  const [row]=await client.select({code:servicios.codigo,subtype:fichasTrazabilidad.ingresoServicioSubtipoCrudo,agreed:fichasTrazabilidad.capitulosPactados})
@@ -34,15 +37,24 @@ export async function welcomeMeeting(projectId:string,client:typeof db|Tx=db):Pr
 export const rawChapterSchema=z.object({number:z.number().int().min(1).max(200),requestKey:z.string().uuid(),finalChapter:z.boolean().optional(),
  file:z.object({name:z.string().trim().min(1).max(180),contentBase64:z.string().min(4).max(28_000_000)}).strict().optional(),driveUrl:editorialDriveUrl.optional(),omitUpload:z.literal(true).optional(),
 }).strict().refine(v=>[v.file,v.driveUrl,v.omitUpload].filter(Boolean).length===1,'Selecciona un documento Word o PDF');
-export async function authorRawChapters(projectId:string,actor:AuthenticatedUser){
- ensure(actor.rol==='autor','Acceso no autorizado',403);await portalProject(projectId,actor);
+export async function authorRawChapters(projectId:string,actor:AuthenticatedUser):Promise<CrudoAuthorProgress>{
+ ensure(actor.rol==='autor','Acceso no autorizado',403);const p=await portalProject(projectId,actor);
  const scope=await rawChapterScopeFor(projectId);ensure(scope.applies,'Este proyecto no corresponde a Crudo Capítulo',400);
  const rows=await db.select().from(approvalRequests).where(and(eq(approvalRequests.projectId,projectId),sql`${approvalRequests.editorialReview}->>'kind'='chapter'`));
- return {scopeConfirmed:scope.confirmed,chapters:scope.numbers.map(number=>{
+ const chapters=scope.numbers.map(number=>{
   const source=scope.chapters.find(c=>c.numero===number)?.crudoAutor??null;
   const review=rows.filter(r=>r.editorialReview?.chapterNumber===number).sort((a,b)=>b.editorialReview!.version-a.editorialReview!.version)[0];
-  return {number,source,state:review?.status??(source?'received':'awaiting_source')};
- })};
+  return {number,source,state:review?.status??(source?'received':'awaiting_source'),approvalId:review?.id??null};
+ });
+ const rawChaptersComplete=scope.confirmed&&chapters.length>0&&chapters.every(c=>c.source);
+ const nextNumber=rawChaptersComplete?null:scope.confirmed?chapters.find(c=>!c.source)?.number??null:(chapters.at(-1)?.number??0)+1;
+ const [manuscript]=await db.select({id:approvalRequests.id}).from(approvalRequests).where(and(eq(approvalRequests.projectId,projectId),sql`${approvalRequests.editorialReview}->>'kind'='manuscript'`));
+ const blockedReason=await projectBlocked(p,db);
+ const assets=await listEditorialAssets(projectId);
+ return {scopeConfirmed:scope.confirmed,chapters,nextNumber,rawChaptersComplete,blockedReason,
+  canSubmit:!blockedReason&&!manuscript&&nextNumber!==null&&(nextNumber===1||chapters.find(c=>c.number===nextNumber-1)?.state==='approved'),
+  canSubmitPreliminaries:!blockedReason&&!manuscript&&rawChaptersComplete,
+  preliminaries:assets.filter(a=>PRELIMINARY_SLOTS.includes(a.slot)).map(a=>({...a,createdAt:a.createdAt.toISOString(),url:`/api/autor/projects/${projectId}/preliminaries/${a.id}/content`}))};
 }
 export async function submitRawChapter(projectId:string,input:z.infer<typeof rawChapterSchema>,actor:AuthenticatedUser,operate:CorporateDriveOperation=withCorporateDrive){
  input=rawChapterSchema.parse(input);ensure(actor.rol==='autor','Solo el Autor puede entregar sus capítulos',403);
@@ -57,6 +69,13 @@ export async function submitRawChapter(projectId:string,input:z.infer<typeof raw
   ensure(!scope.chapters.some(c=>c.crudoAutor?.requestKey===input.requestKey),'Esta entrega ya pertenece a otro capítulo');
   ensure(!previous?.fechaEntregaEditor,'La edición de este capítulo ya fue entregada');
   ensure(!scope.confirmed||scope.numbers.includes(input.number),'El capítulo supera el alcance confirmado');
+  const next=scope.numbers.find(number=>!scope.chapters.find(c=>c.numero===number)?.crudoAutor)??(scope.numbers.at(-1)??0)+1;
+  ensure(input.number===next,'Entrega los capítulos en orden, uno por uno');
+  if(input.number>1){
+   const decisions=await tx.select().from(approvalRequests).where(and(eq(approvalRequests.projectId,p.id),sql`${approvalRequests.editorialReview}->>'kind'='chapter'`));
+   const previousReview=decisions.filter(r=>r.editorialReview?.chapterNumber===input.number-1).sort((a,b)=>b.editorialReview!.version-a.editorialReview!.version)[0];
+   ensure(previousReview?.status==='approved','Aprueba la versión editada del capítulo anterior antes de entregar el siguiente');
+  }
   if(input.finalChapter)ensure(!scope.confirmed||input.number===Math.max(...scope.numbers),'El último capítulo debe coincidir con el alcance confirmado');
   const [manuscript]=await tx.select({id:approvalRequests.id}).from(approvalRequests).where(and(eq(approvalRequests.projectId,p.id),sql`${approvalRequests.editorialReview}->>'kind'='manuscript'`));
   ensure(!manuscript,'La revisión de la tripa completa ya comenzó');

@@ -31,6 +31,6 @@ export interface ProjectCommandCenter {
   salud: Pick<ProyectoJefatura, 'especialista' | 'express' | 'riesgo' | 'fechaObjetivo'> | null;
   procesos: ProcesoProyecto[];
   administracion: CampoFicha[];
-  datosEditoriales: { titulo: string | null; subtitulo: string | null; manuscritoUrl: string | null };
+  datosEditoriales: { titulo: string | null; subtitulo: string | null; manuscritoUrl: string | null; authorSuppliesTitle?:boolean };
   capabilities: { registrarAvance: boolean; supervisar: boolean };
 }

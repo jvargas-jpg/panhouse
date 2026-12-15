@@ -30,6 +30,7 @@ export function pathProgress(path: GuidePath, preparation: ProjectCommandCenter[
   return {label:current?.label??path.currentStep,detail:path.instruction,tone:'info'};
  }
  if(path.id==='edicion') {
+  if(path.editorialTracking?.mode?.startsWith('crudo_'))return {label:path.currentStep,detail:path.editorialTracking.authorStatus,tone:path.waitingFor?'waiting':'info'};
   if(path.state==='Bloqueado')return {label:path.currentStep,detail:path.blockingReasons.join(' · '),tone:'neutral'};
   if(path.chapters?.length) {
    const pending=path.chapters.filter(c=>c.tone!=='success');

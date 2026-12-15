@@ -4,7 +4,7 @@ import {auditLogs,direccionesCreativas,notificaciones,preparacionesProyecto,proj
 import {asignarConHistorial} from './assignments.js';
 import {registrarEvento} from './auditLog.js';
 import {obtenerEspecialistaActual} from './carga.js';
-import {evaluarGateMomentoReunionCreativa,evaluarMomentoServicioCreativo} from './gates.js';
+import {evaluarGateMomentoReunionCreativa} from './gates.js';
 import {crearWorkItemSiNoExiste,transicionarWorkItemPorId} from './workItems.js';
 import {diaCaracas} from './atencionEspecialista.js';
 import {nombreServicioProyecto} from '../../shared/planificacion.js';
@@ -31,7 +31,7 @@ function requestSource():SQL {return sql`with request_origins as (
  left join lateral (select actor_id,created_at from audit_logs where entity_id=wi.id and accion='DIRECCION_CREATIVA_SOLICITADA' order by created_at,id limit 1) origin on true
  where dc.tipo='concepto_portada' and not exists(select 1 from solicitudes_area r where r.tipo='creativa' and (r.id=dc.id or r.work_item_id=wi.id))
  ), request_context as (
- select r.*,p.codigo,p.estado as project_state,p.titulo_definitivo,p.subtitulo_definitivo,p.fecha_feedback_tripa,
+ select r.*,p.codigo,p.estado as project_state,p.titulo_definitivo,p.subtitulo_definitivo,p.fecha_feedback_tripa,p.sello_tripa_autor,
  coalesce(nullif(trim(p.titulo_definitivo),''),'Proyecto #'||p.codigo) as title,p.propuesta_portada_url as cover,
  coalesce((select string_agg(a.nombre,' · ' order by a.nombre) from proyectos_autores x join autores a on a.id=x.autor_id where x.proyecto_id=p.id),author.nombre) as authors,
  s.id as service_id,s.codigo as service_code,s.nombre as service_name,f.ingreso_servicio_subtipo_crudo as subtype,
@@ -75,7 +75,7 @@ export const creativeRequestEvents:Record<string,string>={DIRECCION_CREATIVA_SOL
 const safeUrl=(url:string|null)=>{if(!url)return null;try{const u=new URL(url);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password?url:null;}catch{return null;}};
 export async function getCreativeRequestDetail(id:string,userId:string):Promise<CreativeRequestDetail>{
  const result=await db.execute<RequestRow>(sql`${requestSource()} select * from request_context where id=${id} and ${visible(userId)}`),r=result.rows[0];if(!r)return fail(404,'Solicitud creativa no disponible en tu ámbito.');
- const gate=evaluarGateMomentoReunionCreativa({tituloDefinitivo:r.titulo_definitivo,subtituloDefinitivo:r.subtitulo_definitivo,servicioCodigo:r.service_code,fechaFeedbackTripa:r.fecha_feedback_tripa});
+ const gate=evaluarGateMomentoReunionCreativa({tituloDefinitivo:r.titulo_definitivo,subtituloDefinitivo:r.subtitulo_definitivo,servicioCodigo:r.service_code,fechaFeedbackTripa:r.fecha_feedback_tripa,selloTripaAutor:r.sello_tripa_autor});
  const [preparation]=await db.select().from(preparacionesProyecto).where(eq(preparacionesProyecto.proyectoId,r.proyecto_id));
  const events=await db.select({id:auditLogs.id,action:auditLogs.accion,actor:users.nombre,at:auditLogs.createdAt}).from(auditLogs).leftJoin(users,eq(users.id,auditLogs.actorId))
  .where(and(eq(auditLogs.proyectoId,r.proyecto_id),sql`${auditLogs.accion} in (${sql.join(Object.keys(creativeRequestEvents).map(k=>sql`${k}`),sql`,`)})`,sql`(${auditLogs.entityId}=${r.id} or ${auditLogs.entityId}=${r.work_item_id})`)).orderBy(desc(auditLogs.createdAt),desc(auditLogs.id)).limit(6);
@@ -86,7 +86,7 @@ export async function getCreativeRequestDetail(id:string,userId:string):Promise<
  for(const [key,name,url] of [['transcription','Transcripción de reunión operativa',preparation?.transcripcionUrl],['minutes','Minuta de preparación',preparation?.minutaUrl],['recording','Grabación de reunión operativa',preparation?.grabacionUrl]] as const){const valid=safeUrl(url??null);if(valid)materials.push({key,name,kind:'Enlace registrado',url:valid,sizeBytes:null});}
  const pending=r.status==='PENDING',blocked=['culminado','retirado'].includes(r.project_state)?'El proyecto editorial está cerrado.':gate.desbloqueado?null:gate.motivo??'El proyecto aún no cumple el gate para activar la reunión creativa.';
  return {meetingForm:await readCreativeMeetingForm(r.id),summary:summary(r,userId),description:r.descripcion??CREATIVE_REQUEST_TYPE.summary,descriptionSource:r.descripcion?'SPECIALIST':'WORKFLOW',
- gates:[{key:'title',label:'Título definitivo',met:!!r.titulo_definitivo?.trim(),required:true,detail:r.titulo_definitivo?.trim()||'Falta confirmar el título.'},{key:'subtitle',label:'Subtítulo',met:true,required:false,detail:r.subtitulo_definitivo?.trim()||'Consulta la elección en el formulario.'},{key:'service',label:'Momento del servicio',met:evaluarMomentoServicioCreativo(r.service_code,r.fecha_feedback_tripa).desbloqueado,required:true,detail:evaluarMomentoServicioCreativo(r.service_code,r.fecha_feedback_tripa).motivo??'Habilitado por la regla del servicio.'}],
+ gates:[{key:'title',label:'Título definitivo',met:!!r.titulo_definitivo?.trim(),required:true,detail:r.titulo_definitivo?.trim()||'Falta confirmar el título.'},{key:'subtitle',label:'Subtítulo',met:true,required:false,detail:r.subtitulo_definitivo?.trim()||'Consulta la elección en el formulario.'},{key:'service',label:'Momento del servicio',met:gate.desbloqueado,required:true,detail:gate.motivo??'Habilitado por la regla del servicio.'}],
  canAccept:pending&&!blocked,canReject:pending,blockedReason:pending?blocked:null,conversionLabel:CREATIVE_REQUEST_TYPE.conversion,materials,activity:events.map(e=>({id:e.id,label:creativeRequestEvents[e.action]!,actor:e.actor??'Actor no registrado',at:e.at.toISOString()})),workspace:{rootUrl:ready?workspace.rootFolderUrl:null,designUrl:design?.url??null}};
 }
 

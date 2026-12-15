@@ -1,3 +1,4 @@
+import {entregarSelloDePrueba} from './helpers/fixtures.js';
 import {randomUUID} from 'node:crypto';
 import {afterAll,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
 import {eq} from 'drizzle-orm';
@@ -20,6 +21,7 @@ async function fixture(){
  const p=await crearProyectoDePrueba({especialistaId:specialist.id});await db.update(servicios).set({codigo:'SE'}).where(eq(servicios.id,p.servicioId));await db.update(proyectos).set({tituloDefinitivo:'La historia acordada',subtituloDefinitivo:null}).where(eq(proyectos.id,p.id));
  await db.update(autores).set({nombre:'Autora del proyecto',redesSociales:{instagram:'@original'}}).where(eq(autores.id,p.autorId));
  const otherAuthor=await crearAutor();const author=await crearUsuario('autor',p.autorId),foreignAuthor=await crearUsuario('autor',otherAuthor.id);
+ await entregarSelloDePrueba(p.id);
  const cookies=new Map(await Promise.all([specialist,leader,otherLeader,outsider,author,foreignAuthor].map(async u=>[u.id,'panhouse_sid='+await createSession(u.id)] as const)));
  const call=(method:'GET'|'POST'|'PATCH',url:string,user=specialist.id,payload?:unknown)=>app.inject({method,url:'/api'+url,headers:{cookie:cookies.get(user)??''},...(payload?{payload:payload as object}:{})});
  const create=(data:unknown=input)=>call('POST',`/proyectos/${p.id}/direccion-creativa`,specialist.id,data);

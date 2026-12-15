@@ -12,6 +12,8 @@ import { emptyWorkspace, workspaceSummaries } from '../modules/project-workspace
 import { INITIAL_PREPARATION_DOCUMENTS } from '../../shared/preparationDocuments.js';
 import type { AuthenticatedUser } from './session.js';
 import { requiereEditorParaExtracciones, tieneProcesosPosterioresALaPreparacion } from './preparacionWorkflow.js';
+import {rawChapterScope} from '../../shared/crudoChapter.js';
+import {PRELIMINARY_SLOTS,EDITORIAL_SLOTS} from '../../shared/editorialAssets.js';
 
 const iso=(v:Date|string|null|undefined)=>v instanceof Date?v.toISOString():v??null;
 const PUBLIC_PHASES=new Set(['edicion','correccion','direccion_creativa','diseno','revision_interna_cubierta','validacion_cubierta','calidad','soporte_digital','lanzamiento','impresion','distribucion']);
@@ -61,6 +63,29 @@ export function projectAuthorJourney(f:WorkflowFacts,guide:ProjectGuide,p:Prepar
  for(const path of guide.paths.filter(path=>path.id!=='preparacion_inicial'&&!path.preparationTask&&path.state!=='No aplica'&&(PUBLIC_PHASES.has(path.id)||f.configuration.some(c=>c.code===path.id&&c.name!==c.code)))){
   const activities=planning.activities.filter(a=>a.processId===path.id&&a.id!=='scope_pending');
   const steps=activities.map(activityStep);
+  if(path.editorialTracking?.mode==='crudo_manuscript'){
+   steps.length=0;
+   const source=f.p.crudoTripaAutor,preliminaries=!!source?.preliminariesIncluded||PRELIMINARY_SLOTS.every(slot=>(f.authorPreliminarySlots??[]).includes(slot));
+   const review=f.approvals.filter(r=>r.editorialReview?.kind==='manuscript').sort((a,b)=>b.editorialReview!.version-a.editorialReview!.version)[0];
+   const titles=f.approvals.filter(r=>r.editorialReview?.kind==='titles').sort((a,b)=>b.editorialReview!.version-a.editorialReview!.version)[0];
+   steps.push(step('raw-manuscript','Tu tripa completa',!!source,'Entrega tu tripa completa desde el formulario de este proyecto.','Tú',!source,source?.submittedAt??null));
+   steps.push(step('author-preliminaries','Tus preliminares',preliminaries,source?.preliminariesIncluded?'Confirmaste que los preliminares están incluidos en tu tripa.':'Puedes entregarlos por separado si no están dentro de la tripa.','Tú',!!source&&!preliminaries));
+   steps.push(step('manuscript-review','Tu aprobación de la tripa editada',review?.status==='approved',review?.status==='changes_requested'?'El Editor aplica los comentarios de tu archivo y enviará otra versión.':'Revisa la tripa editada: apruébala o devuelve el archivo con comentarios.',review?.status==='changes_requested'?'Editor':'Tú',review?.status==='pending',review?.status==='approved'?iso(review.decidedAt):null));
+   steps.push(step('title-choice','Tu elección del título',titles?.status==='approved',titles?.status==='changes_requested'?'El Editor preparará nuevas propuestas.':'Después de aprobar la tripa, elige un título o pide otra tanda.','Tú',titles?.status==='pending',titles?.status==='approved'?iso(titles.decidedAt):null));
+  }
+  if(path.editorialTracking?.mode==='crudo_chapter'){
+   steps.length=0;
+   const raw=rawChapterScope(f.chapters,f.traceability[0]?.capitulosPactados),numbers=raw.numbers.length?raw.numbers:[1];
+   for(const number of numbers){
+    const chapter=f.chapters.find(c=>c.numero===number),review=f.approvals.filter(r=>r.editorialReview?.kind==='chapter'&&r.editorialReview.chapterNumber===number).sort((a,b)=>b.editorialReview!.version-a.editorialReview!.version)[0];
+    steps.push(step('raw:'+number,`Capítulo ${number} · Tu entrega`,!!chapter?.crudoAutor,chapter?.crudoAutor?'Entregaste el original. Tu Editor prepara la versión editada.':'Entrega tu capítulo sin editar desde el formulario de este proyecto.','Tú',!chapter?.crudoAutor,chapter?.crudoAutor?.submittedAt??null));
+    steps.push(step('edited:'+number,`Capítulo ${number} · Edición`,!!review,review?'Tu Editor ya te envió la versión editada.':'Tu Editor editará el capítulo que entregaste.','Editor',!!chapter?.crudoAutor&&!review));
+    steps.push(step('review:'+number,`Capítulo ${number} · Tu aprobación`,review?.status==='approved',review?.status==='changes_requested'?'Tu Editor está aplicando tus comentarios.':review?.status==='pending'?'Revisa la versión editada y apruébala o solicita cambios.':'Aprobarás la versión editada antes de entregar el siguiente capítulo.',review?.status==='changes_requested'?'Editor':'Tú',review?.status==='pending',review?.status==='approved'?iso(review.decidedAt):null));
+   }
+   for(const slot of PRELIMINARY_SLOTS){const asset=f.editorialAssets.find(a=>a.slot===slot);steps.push(step('preliminary:'+slot,EDITORIAL_SLOTS[slot].label,!!asset,asset?'Preliminar entregado.':'Entrega este preliminar después del último capítulo.','Tú',raw.confirmed&&numbers.every(n=>f.chapters.some(c=>c.numero===n&&c.crudoAutor)),iso(asset?.createdAt)));}
+   const manuscript=f.approvals.filter(r=>r.editorialReview?.kind==='manuscript').sort((a,b)=>b.editorialReview!.version-a.editorialReview!.version)[0];
+   steps.push(step('full-book','Tu aprobación de la tripa completa',manuscript?.status==='approved',manuscript?.status==='pending'?'Revisa el libro completo con los capítulos editados y tus preliminares.':'El Editor reunirá los capítulos aprobados y tus preliminares para tu revisión.','Tú',manuscript?.status==='pending',manuscript?.status==='approved'?iso(manuscript.decidedAt):null));
+  }
   if(path.id==='edicion'&&!editorInPreparation)steps.unshift(editorStep);
   if(path.id==='edicion')for(const session of f.extraction.filter(s=>s.realizada)){
    steps.push(step('extraction-video:'+session.id,`Entrevista ${session.numero} · Grabación`,!!session.videoUrl,session.videoUrl?'El Editor ya registró la grabación.':'El Editor debe incorporar la grabación de esta entrevista.','Editor',true));
@@ -75,6 +100,8 @@ export function projectAuthorJourney(f:WorkflowFacts,guide:ProjectGuide,p:Prepar
  let headline=currentStep?.detail??current?.summary??'Tu equipo está coordinando el siguiente paso del libro.';
  let detail=current?.summary??'Consulta los pasos registrados de tu libro.';
  let responsible=currentStep?.responsible??null;
+ const editorial=guide.paths.find(path=>path.id===current?.id)?.editorialTracking;
+ if(editorial?.mode?.startsWith('crudo_')){headline=editorial.authorStatus;detail=editorial.editorStatus;responsible=guide.paths.find(path=>path.id===current?.id)?.waitingFor==='Autor'?'Tú':'Editor';}
  const production=f.works.some(w=>!['intake_rrpp','asignacion_especialista','preparacion_inicial'].includes(w.tipo));
  if(!production&&phases.find(phase=>phase.id==='preparacion_inicial')?.state!=='completed'){
   responsible='Especialista';

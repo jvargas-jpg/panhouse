@@ -15,10 +15,10 @@ export interface CorrectionStoredFile {driveFileId:string;revisionId:string;mime
 export interface CorrectionContractSnapshot {
  specialistId:string;specialistName:string;contractTypes:string[];contractor:string;designService:string|null;
  title:string;subtitle:string;author:string;days:number;startDate:string;endDate:string;pages:number|null;observations:string;
- approvalId:string;documentId:string|null;approvedVersion:number;developmentOmitted:boolean;
+ approvalId:string;documentId:string|null;approvedVersion:number;developmentOmitted:boolean;sourceKind?:'author'|'editorial_approval';
 }
 export interface CorrectionContractContext {
- specialist:string;title:string;subtitle:string;author:string;pages:number|null;approvalId:string;approvedVersion:number;developmentOmitted:boolean;
+ specialist:string;title:string;subtitle:string;author:string;pages:number|null;approvalId:string;approvedVersion:number;developmentOmitted:boolean;sourceKind?:'author'|'editorial_approval';
 }
 export interface CorrectionContractStatus {
  id:string;correctionId:string;state:'waiting_contract'|'in_progress'|'completed';snapshot:CorrectionContractSnapshot;

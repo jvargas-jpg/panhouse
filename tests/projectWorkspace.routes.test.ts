@@ -70,7 +70,7 @@ describe('Project workspaces · Fastify/DB reales y Google mockeado',()=>{
     items.set('unit-dev-root',{providerFileId:'unit-dev-root',name:'PANHOUSE - PROYECTOS EDITORIALES - DEV',mimeType:FOLDER_MIME,parents:[],appProperties:{panhousePurpose:'project_workspace_dev_root',panhouseContext:integration!.storageContextId},webViewLink:'https://drive.google.com/drive/folders/unit-dev-root'});
     vi.spyOn(GoogleDriveOAuth.prototype,'workspaceStorage').mockReturnValue(storage);
   });
-  it.each([['EF',null,28],['CR','Capítulo',28],['CR','Tripa',28],['SE',null,17]] as const)('%s/%s crea template completo bajo DEV y persiste cada key',(code,subtype,count)=>{return (async()=>{
+  it.each([['EF',null,25],['CR','Capítulo',28],['CR','Tripa',28],['SE',null,17]] as const)('%s/%s crea template completo bajo DEV y persiste cada key',(code,subtype,count)=>{return (async()=>{
     const p=await make(code,subtype),r=await create(p.id);expect(r.statusCode).toBe(200);expect(r.json()).toMatchObject({status:'READY',folderCount:count,expectedFolderCount:count,sharingStatus:'PENDING_VALIDATION'});
     const w=await workspace(p.id),folders=await db.select().from(projectDriveFolders).where(eq(projectDriveFolders.workspaceId,w.id));expect(folders).toHaveLength(count);expect(folders.every(f=>f.status==='READY')).toBe(true);
     expect(items.get(w.rootFolderId!)?.parents).toEqual(['unit-dev-root']);expect(storage.shareFolder).not.toHaveBeenCalled();expect(storage.deleteFileOrFolder).not.toHaveBeenCalled();
@@ -81,7 +81,7 @@ describe('Project workspaces · Fastify/DB reales y Google mockeado',()=>{
     const p=await make();expect((await create(p.id,otherCookie)).statusCode).toBe(403);expect((await create(p.id,managerCookie)).statusCode).toBe(403);expect((await create(p.id,'')).statusCode).toBe(401);
     expect((await api('GET','/proyectos/'+p.id+'/workspace',otherCookie)).statusCode).toBe(403);expect(storage.createFolder).not.toHaveBeenCalled();
   });
-  it('Dirección puede recuperar; Jefatura solo lee',async()=>{const p=await make();expect((await create(p.id,adminCookie)).statusCode).toBe(200);expect((await api('GET','/proyectos/'+p.id+'/workspace/folders',managerCookie)).json().folders).toHaveLength(28);});
+  it('Dirección puede recuperar; Jefatura solo lee',async()=>{const p=await make();expect((await create(p.id,adminCookie)).statusCode).toBe(200);expect((await api('GET','/proyectos/'+p.id+'/workspace/folders',managerCookie)).json().folders).toHaveLength(25);});
   it('rechaza IDs/nombres/cuenta arbitrarios del frontend y origen externo',async()=>{
     const p=await make();expect((await api('POST','/proyectos/'+p.id+'/workspace',cookie,{parentFolderId:'evil',name:'evil'})).statusCode).toBe(400);
     expect((await app.inject({method:'POST',url:'/api/proyectos/'+p.id+'/workspace',headers:{cookie,origin:'https://evil.test'},payload:{}})).statusCode).toBe(403);
@@ -98,17 +98,17 @@ describe('Project workspaces · Fastify/DB reales y Google mockeado',()=>{
   });
   it('idempotencia repetida no llama Google ni duplica workspace/carpetas',async()=>{
     const p=await make();await create(p.id);const calls=vi.mocked(storage.createFolder).mock.calls.length;const r=await create(p.id);expect(r.json().status).toBe('READY');
-    expect(storage.createFolder).toHaveBeenCalledTimes(calls);expect(await db.select().from(projectDriveWorkspaces)).toHaveLength(1);expect(items.size).toBe(29);
+    expect(storage.createFolder).toHaveBeenCalledTimes(calls);expect(await db.select().from(projectDriveWorkspaces)).toHaveLength(1);expect(items.size).toBe(26);
     expect((await db.select().from(auditLogs)).filter(e=>e.accion==='PROJECT_WORKSPACE_CONFIGURADO')).toHaveLength(1);
   });
   it('doble click concurrente genera una sola raíz',async()=>{
     const p=await make(),responses=await Promise.all([create(p.id),create(p.id)]);expect(responses.some(r=>r.statusCode===200)).toBe(true);expect(responses.every(r=>[200,409].includes(r.statusCode))).toBe(true);
-    expect(await db.select().from(projectDriveWorkspaces)).toHaveLength(1);expect(items.size).toBe(29);
+    expect(await db.select().from(projectDriveWorkspaces)).toHaveLength(1);expect(items.size).toBe(26);
   });
   it('fallo parcial queda ERROR; retry reutiliza IDs y completa solo faltantes',async()=>{
     const p=await make();failKey='DESIGN';expect((await create(p.id)).statusCode).toBe(503);const partial=await workspace(p.id);expect(partial.status).toBe('ERROR');
     const before=[...items.keys()];expect(before.length).toBeGreaterThan(1);
-    const r=await create(p.id);expect(r.json().status).toBe('READY');expect((await workspace(p.id)).rootFolderId).toBe(partial.rootFolderId);expect(items.size).toBe(29);
+    const r=await create(p.id);expect(r.json().status).toBe('READY');expect((await workspace(p.id)).rootFolderId).toBe(partial.rootFolderId);expect(items.size).toBe(26);
     for(const id of before.filter(id=>id!=='unit-dev-root'))expect(vi.mocked(storage.createFolder).mock.calls.filter(([input])=>input.providerFileId===id)).toHaveLength(1);
     expect((await db.select().from(auditLogs)).filter(e=>e.accion==='PROJECT_WORKSPACE_REINTENTO_EXITOSO')).toHaveLength(1);
   });
@@ -119,11 +119,11 @@ describe('Project workspaces · Fastify/DB reales y Google mockeado',()=>{
   });
   it('no reescribe el template en un retry si cambian datos del proyecto',async()=>{
     const p=await make();failKey='DESIGN';await create(p.id);const old=await workspace(p.id);await db.update(fichasTrazabilidad).set({condicionesEspeciales:['Ilustraciones']});
-    await create(p.id);expect((await workspace(p.id)).plan).toEqual(old.plan);expect(items.size).toBe(29);
+    await create(p.id);expect((await workspace(p.id)).plan).toEqual(old.plan);expect(items.size).toBe(26);
   });
   it('reasignación conserva workspace; nuevo Especialista ve el mismo y anterior pierde acceso',async()=>{
     const p=await make();await create(p.id);const old=await workspace(p.id);await db.update(proyectos).set({especialistaId:other}).where(eq(proyectos.id,p.id));
-    expect((await create(p.id)).statusCode).toBe(403);expect((await create(p.id,otherCookie)).json().id).toBe(old.id);expect(items.size).toBe(29);
+    expect((await create(p.id)).statusCode).toBe(403);expect((await create(p.id,otherCookie)).json().id).toBe(old.id);expect(items.size).toBe(26);
   });
   it('el historial de asignación vigente prevalece sobre FK legacy',async()=>{
     const p=await make();await db.insert(projectAssignments).values({proyectoId:p.id,tipo:'especialista',usuarioId:other,asignadoPorId:manager});
@@ -131,10 +131,10 @@ describe('Project workspaces · Fastify/DB reales y Google mockeado',()=>{
   });
   it('cambiar cuenta/contexto nunca crea otra raíz ni reasocia carpetas silenciosamente',async()=>{
     const p=await make();await create(p.id);const w=await workspace(p.id);await db.update(externalIntegrations).set({storageContextId:randomUUID()});
-    expect((await api('GET','/proyectos/'+p.id+'/workspace')).json().contextChanged).toBe(true);expect((await create(p.id)).json().code).toBe('CONTEXT_CHANGED');expect((await workspace(p.id)).rootFolderId).toBe(w.rootFolderId);expect(items.size).toBe(29);
+    expect((await api('GET','/proyectos/'+p.id+'/workspace')).json().contextChanged).toBe(true);expect((await create(p.id)).json().code).toBe('CONTEXT_CHANGED');expect((await workspace(p.id)).rootFolderId).toBe(w.rootFolderId);expect(items.size).toBe(26);
   });
   it('READY completa subacción, Mi trabajo y Preparación total si el resto ya existe',async()=>{
-    const p=await make(),now=new Date();await db.insert(preparacionesProyecto).values({proyectoId:p.id,recibidoEn:now,expedienteRevisadoEn:now,primerContactoEn:now,reunionOperativaFecha:now,reunionOperativaRealizada:true,grabacionUrl:'https://example.test/a',transcripcionUrl:'https://example.test/b',minutaUrl:'https://example.test/c',cronogramaUrl:'https://example.test/d'});
+    const p=await make(),now=new Date();await db.insert(preparacionesProyecto).values({proyectoId:p.id,recibidoEn:now,expedienteRevisadoEn:now,primerContactoEn:now,reunionOperativaFecha:now,reunionOperativaRealizada:true,grabacionUrl:'https://example.test/a',transcripcionUrl:'https://example.test/b',minutaUrl:'https://example.test/c',cronogramaUrl:'https://example.test/d',resumenGeminiUrl:'https://example.test/resumen',diagnosticoLibroUrl:'https://example.test/libro',diagnosticoAutorUrl:'https://example.test/autor',cuadroRetosUrl:'https://example.test/retos'});
     expect((await queue()).items.some(i=>i.proyectoId===p.id&&i.actionType==='preparacion-drive')).toBe(true);
     await create(p.id);expect((await queue()).items.some(i=>i.proyectoId===p.id&&i.proceso==='preparacion_inicial')).toBe(false);
     const [wi]=await db.select().from(workItems).where(eq(workItems.tipo,'preparacion_inicial'));expect(wi!.estado).toBe('completado');
@@ -174,7 +174,7 @@ describe('Project workspaces · Fastify/DB reales y Google mockeado',()=>{
     expect(first.status).toBe('READY');expect((await request(p.id)).status).toBe('READY');
     await provisionProjectWorkspace(p.id);await assign(p.id,other);await provisionProjectWorkspace(p.id);
     expect((await workspace(p.id)).id).toBe(first.id);expect((await workspace(p.id)).rootFolderId).toBe(first.rootFolderId);
-    expect(storage.createFolder).toHaveBeenCalledTimes(28);
+    expect(storage.createFolder).toHaveBeenCalledTimes(25);
     expect((await api('GET','/proyectos/'+p.id+'/workspace',otherCookie)).json().rootFolderUrl).toBe(first.rootFolderUrl);
     expect((await api('GET','/proyectos/'+p.id+'/workspace')).statusCode).toBe(403);
   });
@@ -182,7 +182,7 @@ describe('Project workspaces · Fastify/DB reales y Google mockeado',()=>{
     const p=await make();await Promise.all([assign(p.id),assign(p.id)]);
     expect(await db.select().from(projectWorkspaceRequests)).toHaveLength(1);expect(await db.select().from(projectAssignments)).toHaveLength(1);
     await Promise.allSettled([provisionProjectWorkspace(p.id),provisionProjectWorkspace(p.id)]);
-    await provisionProjectWorkspace(p.id);expect(storage.createFolder).toHaveBeenCalledTimes(28);
+    await provisionProjectWorkspace(p.id);expect(storage.createFolder).toHaveBeenCalledTimes(25);
   });
   it('fallo Drive nunca revierte asignación; retry HTTP encola y recupera la raíz parcial',async()=>{
     const p=await make();await assign(p.id);failKey='DESIGN';
@@ -194,7 +194,7 @@ describe('Project workspaces · Fastify/DB reales y Google mockeado',()=>{
     const calls=vi.mocked(storage.createFolder).mock.calls.length;
     expect((await api('POST','/proyectos/'+p.id+'/workspace/retry')).statusCode).toBe(202);
     expect(storage.createFolder).toHaveBeenCalledTimes(calls);await provisionProjectWorkspace(p.id);
-    expect((await workspace(p.id)).rootFolderId).toBe(first.rootFolderId);expect(items.size).toBe(29);
+    expect((await workspace(p.id)).rootFolderId).toBe(first.rootFolderId);expect(items.size).toBe(26);
   });
   it('integración caída y Crudo indefinido quedan ERROR visible y responsabilidad administrativa',async()=>{
     const p=await make('CR');await assign(p.id);

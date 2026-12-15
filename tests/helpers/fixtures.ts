@@ -18,6 +18,15 @@ import { hashPassword } from '../../server/helpers/password.js';
 import { preparacionesProyecto } from '../../server/db/schema/index.js';
 import { externalIntegrations,projectDriveWorkspaces,projectDriveFolders,reunionesExtraccion } from '../../server/db/schema/index.js';
 import { eq } from 'drizzle-orm';
+import {randomUUID} from 'node:crypto';
+/** Seeds a prior Author delivery for tests focused on later Sello operations. */
+export async function entregarSelloDePrueba(projectId:string,activeAccount=true){
+ const [p]=await db.select().from(proyectos).where(eq(proyectos.id,projectId));if(!p)throw Error('Missing fixture project');
+ const existing=await db.select().from(users).where(eq(users.autorId,p.autorId));
+ // Legacy workflow tests model a historical delivery before portal enrollment.
+ const author=existing.find(u=>u.rol==='autor')??(activeAccount?await crearUsuario('autor',p.autorId):{id:randomUUID()});
+ await db.update(proyectos).set({selloTripaAutor:{requestKey:randomUUID(),fileId:'sello-author-source',name:'Tripa del Autor.pdf',mimeType:'application/pdf',revisionId:'fixed',title:p.tituloDefinitivo??'Título del Autor',subtitle:p.subtituloDefinitivo??'',submittedBy:author.id,submittedAt:'2026-10-01T12:00:00Z'}}).where(eq(proyectos.id,projectId));
+}
 // Aísla las pruebas de procesos posteriores de los nuevos pendientes de recepción.
 export async function completarPreparacionDePrueba(proyectoId: string) {
   await db.insert(preparacionesProyecto).values({ proyectoId, recibidoEn:new Date('2026-10-01'),expedienteRevisadoEn:new Date('2026-10-01'),primerContactoEn:new Date('2026-10-01'),reunionOperativaFecha:new Date('2026-10-01'),reunionOperativaRealizada:true,

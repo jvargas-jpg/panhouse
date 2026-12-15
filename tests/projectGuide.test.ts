@@ -1,3 +1,4 @@
+import {entregarSelloDePrueba} from './helpers/fixtures.js';
 import { randomUUID } from 'node:crypto';
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
@@ -419,7 +420,7 @@ describe('Guía del proyecto: hechos y capacidades',()=>{
   const p=await fixture(true),leader=await user('lider_creativo');
   await db.update(servicios).set({codigo:'SE',nombre:'Sello editorial'}).where(eq(servicios.id,p.servicioId));
   await db.update(proyectos).set({tituloDefinitivo:'Libro SE',subtituloDefinitivo:'Contexto aprobado'}).where(eq(proyectos.id,p.id));
-  await approvedManuscript(p);
+  await entregarSelloDePrueba(p.id);
   const request=await createCreativeMeetingRequest(p.id,specialist);await decideCreativeRequest(request,leader,'accept');
   const guide=(await center(p.id)).guide!;
   expect(guide.paths.some(p=>p.id==='edicion')).toBe(false);

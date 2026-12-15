@@ -7,7 +7,12 @@ export interface EditorialWelcomeMeeting {
  id:string;fechaHora:string|null;duracionMinutos:number|null;meetUrl:string|null;realizada:boolean;
  change?:{id:string;proposedBy:'editor'|'autor';fechaHora:string;motivo:string|null};
 }
-export interface RawChapterSummary {number:number;source:RawChapterSubmission|null;state:string}
+export interface RawChapterSummary {number:number;source:RawChapterSubmission|null;state:string;approvalId?:string|null}
+export interface CrudoAuthorProgress {
+ scopeConfirmed:boolean;chapters:RawChapterSummary[];nextNumber:number|null;canSubmit:boolean;
+ rawChaptersComplete:boolean;canSubmitPreliminaries:boolean;blockedReason:string|null;
+ preliminaries:import('./editorialAssets.js').EditorialAsset[];
+}
 export function rawChapterScope(chapters:{numero:number;crudoAutor?:RawChapterSubmission|null}[],agreed:string|null|undefined){
  const exact=/^\d+$/.test(agreed?.trim()??'')?Number(agreed):0;
  const final=chapters.find(c=>c.crudoAutor?.finalChapter)?.numero??0;

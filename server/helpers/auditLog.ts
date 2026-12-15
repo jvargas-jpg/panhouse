@@ -14,6 +14,7 @@ export const rrppEnviadoAtSql = sql<string | null>`(select min(evento.created_at
 // Mantener este tipo sincronizado es responsabilidad de quien agrega un
 // evento nuevo; no es una validación de runtime.
 export type AccionAuditoria =
+  | 'BIENVENIDA_EDITORIAL_PROGRAMADA'
   | 'EXTRACCION_ARCHIVO_OMITIDO_DESARROLLO' | 'PREPARACION_ARCHIVO_OMITIDO_DESARROLLO'
   | 'REUNION_EXTRACCION_ELIMINADA'
   | 'PRIMER_CONTACTO_MEET_ENVIADO' | 'PRIMER_CONTACTO_DETENIDO'

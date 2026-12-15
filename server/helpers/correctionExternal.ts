@@ -2,7 +2,7 @@ import {createHash,createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node
 import {and,desc,eq,isNull,sql} from 'drizzle-orm';
 import {z} from 'zod';
 import {db} from '../db/client.js';
-import {approvalRequests,approvalArtifacts,authorDocuments,autores,authorMailOutbox,contratosCorreccion,correcciones,externalCorrectionContracts,notificaciones,pausas,projectDriveFolders,projectDriveWorkspaces,proyectos,users,workItems} from '../db/schema/index.js';
+import {approvalRequests,approvalArtifacts,authorDocuments,autores,authorMailOutbox,contratosCorreccion,correcciones,externalCorrectionContracts,notificaciones,pausas,projectDriveFolders,projectDriveWorkspaces,proyectos,servicios,users,workItems} from '../db/schema/index.js';
 import {env} from '../config/env.js';
 import {ensure,portalAudit} from './authorPortal.js';
 import {obtenerEspecialistaActual} from './carga.js';
@@ -40,11 +40,17 @@ async function owner(projectId:string,actor:AuthenticatedUser,tx:typeof db|Tx=db
  if(!readOnly)ensure(!(await tx.select({id:pausas.id}).from(pausas).where(and(eq(pausas.proyectoId,p.id),sql`${pausas.fechaInicio}<=now()`,sql`(${pausas.fechaFin} is null or ${pausas.fechaFin}>now())`)))[0],'El proyecto está en pausa');return p;
 }
 async function approved(projectId:string,tx:typeof db|Tx=db){
+ const [p]=await tx.select({source:proyectos.selloTripaAutor,code:servicios.codigo}).from(proyectos).innerJoin(servicios,eq(servicios.id,proyectos.servicioId)).where(eq(proyectos.id,projectId));
+ if(p?.code==='SE'){
+  const s=p.source;ensure(s,'El Autor debe entregar la tripa completa y el título para Sello Editorial');
+  if(s.omitUpload)assertDevelopmentFileOmission();
+  return {referenceId:s.requestKey,version:1,sourceKind:'author' as const,document:s.omitUpload?null:{id:null,driveFileId:s.fileId,revisionId:s.revisionId,title:s.name,mimeType:s.mimeType}};
+ }
  const rows=await tx.select().from(approvalRequests).where(and(eq(approvalRequests.projectId,projectId),eq(approvalRequests.status,'approved'),sql`${approvalRequests.editorialReview}->>'kind'='manuscript'`));
  const review=rows.sort((a,b)=>b.editorialReview!.version-a.editorialReview!.version)[0];ensure(review,'El Autor debe aprobar la tripa completa antes de solicitar el contrato');
  const [document]=await tx.select({d:authorDocuments}).from(approvalArtifacts).innerJoin(authorDocuments,eq(authorDocuments.id,approvalArtifacts.documentId)).where(and(eq(approvalArtifacts.approvalId,review.id),isNull(authorDocuments.revokedAt)));
  if(!document){ensure(review.editorialReview?.omitUpload,'No se encontró el archivo de la tripa aprobada');assertDevelopmentFileOmission();}
- return {review,document:document?.d??null};
+ return {referenceId:review.id,version:review.editorialReview!.version,sourceKind:'editorial_approval' as const,document:document?.d??null};
 }
 async function readSource(d:{driveFileId:string;revisionId:string},storage:ProjectDriveStorageProvider){
  if(isPrivateEditorialFile(d.driveFileId))return readEditorialPrivateFile(d.driveFileId);
@@ -60,7 +66,7 @@ export async function correctionContractContext(projectId:string,actor:Authentic
  const p=await owner(projectId,actor),source=await approved(projectId),labels=await names(projectId,actor);
  ensure(p.tituloDefinitivo,'Falta el título definitivo aprobado del libro');
  const total=source.document?await operate(async({storage})=>pages(await readSource(source.document!,storage),source.document!.title)):null;
- return {...labels,title:p.tituloDefinitivo,subtitle:p.subtituloDefinitivo??'',pages:total,approvalId:source.review.id,approvedVersion:source.review.editorialReview!.version,developmentOmitted:!source.document};
+ return {...labels,title:p.tituloDefinitivo,subtitle:p.subtituloDefinitivo??'',pages:total,approvalId:source.referenceId,approvedVersion:source.version,sourceKind:source.sourceKind,developmentOmitted:!source.document};
 }
 async function correctionFolder(projectId:string,integration:{id:string;storageContextId:string},tx:typeof db|Tx=db){
  const [ws]=await tx.select().from(projectDriveWorkspaces).where(eq(projectDriveWorkspaces.projectId,projectId));
@@ -74,7 +80,7 @@ async function store(storage:ProjectDriveStorageProvider,parent:string,name:stri
  try{return {driveFileId:file.providerFileId,...await storage.pinAuthorRevision(file.providerFileId),name};}
  catch(error){await storage.deleteFileOrFolder(file.providerFileId).catch(()=>{});throw error;}
 }
-export function correctionContractMessage(s:CorrectionContractSnapshot){return `Solicito contrato con los siguientes datos:\n\nEspecialista encargado: ${s.specialistName}\nTipo de contrato: ${s.contractTypes.join(', ')}\nContratado: ${s.contractor}\n${s.designService?'Tipo de servicio de diseño: '+s.designService+'\n':''}Título del libro: ${s.title}\nSubtítulo: ${s.subtitle||'Sin subtítulo'}\nAutor: ${s.author}\nDuración: ${s.days} día(s) corridos, contando el inicio como primer día\nFecha de inicio: ${s.startDate}\nFecha de culminación: ${s.endDate}\nNúmero de páginas: ${s.pages??'Archivo omitido en desarrollo'}\nTripa aprobada por el Autor: v${s.approvedVersion}\nObservaciones: ${s.observations||'Sin observaciones'}\n\nEntra aquí para avisar que el contrato fue enviado.`;}
+export function correctionContractMessage(s:CorrectionContractSnapshot){return `Solicito contrato con los siguientes datos:\n\nEspecialista encargado: ${s.specialistName}\nTipo de contrato: ${s.contractTypes.join(', ')}\nContratado: ${s.contractor}\n${s.designService?'Tipo de servicio de diseño: '+s.designService+'\n':''}Título del libro: ${s.title}\nSubtítulo: ${s.subtitle||'Sin subtítulo'}\nAutor: ${s.author}\nDuración: ${s.days} día(s) corridos, contando el inicio como primer día\nFecha de inicio: ${s.startDate}\nFecha de culminación: ${s.endDate}\nNúmero de páginas: ${s.pages??'Archivo omitido en desarrollo'}\n${s.sourceKind==='author'?'Tripa entregada por el Autor':'Tripa aprobada por el Autor'}: v${s.approvedVersion}\nObservaciones: ${s.observations||'Sin observaciones'}\n\nEntra aquí para avisar que el contrato fue enviado.`;}
 export async function requestExternalCorrection(projectId:string,input:z.infer<typeof correctionContractSchema>,actor:AuthenticatedUser,operate:CorporateDriveOperation=withCorporateDrive){
  input=correctionContractSchema.parse(input);await owner(projectId,actor);
  ensure(process.env.PANHOUSE_EXTERNAL_LINK_SECRET&&process.env.PANHOUSE_EXTERNAL_LINK_SECRET.length>=32||env.NODE_ENV!=='production','Configura PANHOUSE_EXTERNAL_LINK_SECRET para habilitar los enlaces externos',503);
@@ -84,21 +90,21 @@ export async function requestExternalCorrection(projectId:string,input:z.infer<t
   const previous=await tx.select().from(externalCorrectionContracts).where(eq(externalCorrectionContracts.projectId,projectId));ensure(!previous.some(r=>!r.completedAt),'Ya hay una solicitud de Corrección en curso');
   const active=await tx.select({id:correcciones.id}).from(correcciones).innerJoin(workItems,eq(workItems.id,correcciones.workItemId)).where(and(eq(correcciones.proyectoId,projectId),sql`${workItems.estado} not in ('completado','cancelado')`));
   ensure(!active.length,'Este proyecto ya tiene una intervención de Corrección abierta. Continúa esa intervención antes de solicitar otra.');
-  const source=await approved(projectId,tx);ensure(source.review.id===input.approvalId,'Cambió la tripa aprobada. Actualiza el formulario antes de enviarlo');ensure(p.tituloDefinitivo,'Falta el título definitivo aprobado');
+  const source=await approved(projectId,tx);ensure(source.referenceId===input.approvalId,'Cambió la tripa aprobada. Actualiza el formulario antes de enviarlo');ensure(p.tituloDefinitivo,'Falta el título definitivo aprobado');
   const content=source.document?await readSource(source.document,storage):null;
   const total=content?await pages(content,source.document!.title):null;
   const parent=await correctionFolder(projectId,integration,tx),labels=await names(projectId,actor,tx);
   const id=randomUUID(),workItemId=await crearWorkItemSiNoExiste(tx,{proyectoId:projectId,tipo:'correccion',businessKey:'tripa_completa:external:'+id});
   const [c]=await tx.insert(correcciones).values({proyectoId:projectId,workItemId,alcance:'tripa_completa',paginas:total,correctorNombre:input.contractor,freelance:true}).returning();
   await tx.insert(contratosCorreccion).values({id,correccionId:c!.id,ronda:1,correctorNombre:input.contractor,requestedById:actor.id});
-  const snapshot:CorrectionContractSnapshot={specialistId:actor.id,specialistName:labels.specialist,contractTypes:input.contractTypes,contractor:input.contractor,designService:input.designService??null,title:p.tituloDefinitivo,subtitle:input.subtitle,author:labels.author,days:input.days,startDate:input.startDate,endDate:contractEndDate(input.startDate,input.days),pages:total,observations:input.observations,approvalId:source.review.id,documentId:source.document?.id??null,approvedVersion:source.review.editorialReview!.version,developmentOmitted:!source.document};
+  const snapshot:CorrectionContractSnapshot={specialistId:actor.id,specialistName:labels.specialist,contractTypes:input.contractTypes,contractor:input.contractor,designService:input.designService??null,title:p.tituloDefinitivo,subtitle:input.subtitle,author:labels.author,days:input.days,startDate:input.startDate,endDate:contractEndDate(input.startDate,input.days),pages:total,observations:input.observations,approvalId:source.referenceId,documentId:source.document?.id??null,approvedVersion:source.version,sourceKind:source.sourceKind,developmentOmitted:!source.document};
   const copied=content?await store(storage,parent,'Tripa completa para corregir.'+source.document!.title.split('.').pop()!.toLowerCase(),source.document!.mimeType,content):null;
   const [row]=await tx.insert(externalCorrectionContracts).values({contractId:id,projectId,requestKey:input.requestKey,linkNonce:randomBytes(32).toString('hex'),snapshot,source:copied}).returning();
   const url=externalCorrectionUrl(row!,'talento');
   await tx.insert(authorMailOutbox).values({key:'correction-contract:'+id,userId:actor.id,projectId,to:CONTRACT_RECIPIENT,subject:`Solicitud de contrato · ${snapshot.title} · ${snapshot.contractor}`,message:correctionContractMessage(snapshot),path:url}).onConflictDoNothing();
   await tx.update(proyectos).set({subtituloDefinitivo:input.subtitle||null}).where(eq(proyectos.id,projectId));
   await tx.update(workItems).set({estado:'bloqueado',gateBloqueante:'CONTRATO_EXTERNO_PENDIENTE'}).where(eq(workItems.id,workItemId));
-  await portalAudit(tx,actor.id,projectId,'CONTRATO_EXTERNO_SOLICITADO',id,{approvalId:source.review.id,pages:total,recipient:CONTRACT_RECIPIENT});return {id};
+  await portalAudit(tx,actor.id,projectId,'CONTRATO_EXTERNO_SOLICITADO',id,{approvalId:source.referenceId,pages:total,recipient:CONTRACT_RECIPIENT});return {id};
  }));
 }
 export async function externalCorrectionStatus(projectId:string,actor:AuthenticatedUser):Promise<CorrectionContractStatus|null>{

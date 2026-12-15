@@ -180,14 +180,15 @@ export const subirNotasSesionSchema = z.union([z.object({omitUpload:z.literal(tr
 // proyecto EF (CONTENT_EXTRACTIONS) — es también donde el Editor ve su
 // "Material recibido" (ver folderKeysPara en editorWork.ts). No se crea
 // una carpeta aparte: los capítulos cuelgan de esa misma.
-async function obtenerCarpetaExtraccionesContenido(proyectoId: string,tipo:'capitulo'|'estructura'='capitulo') {
+async function obtenerCarpetaExtraccionesContenido(proyectoId: string,tipo:'capitulo'|'estructura'|'operativa'='capitulo') {
+  if(tipo==='operativa')throw new ErrorFichaViva(400,'La bienvenida operativa no requiere grabación ni notas de extracción');
   const workspace = (await workspaceSummaries([proyectoId])).get(proyectoId);
   if (!workspace || workspace.status !== 'READY' || workspace.contextChanged) throw new ErrorFichaViva(409, 'El espacio documental del proyecto no está listo');
   const [ws] = await db.select().from(projectDriveWorkspaces).where(eq(projectDriveWorkspaces.projectId, proyectoId));
   if (!ws) throw new ErrorFichaViva(409, 'El espacio documental del proyecto no está disponible. Intenta de nuevo.');
   const [carpeta] = await db.select().from(projectDriveFolders).where(and(eq(projectDriveFolders.workspaceId, ws.id), eq(projectDriveFolders.key, tipo==='estructura'?'EDITING':'CONTENT_EXTRACTIONS'), eq(projectDriveFolders.status, 'READY')));
   if (!carpeta) throw new ErrorFichaViva(409, 'La carpeta "Extracciones de contenido" de Edición no está disponible');
-  return { ws, carpeta };
+  return { ws, carpeta, tipo };
 }
 
 // Primero se intenta la copia interna. Con drive.file, un video externo
@@ -202,11 +203,11 @@ export async function registrarVideoSesion(proyectoId: string, reunionId: string
   const fileId = extraerDriveFileId(input.videoUrl)!;
   const resourceKey = new URL(input.videoUrl).searchParams.get('resourcekey') ?? undefined;
   if (resourceKey && !/^[\w-]+$/.test(resourceKey)) throw new ErrorFichaViva(400, 'El enlace de Drive contiene una clave de recurso inválida');
-  const { ws, carpeta } = await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
+  const { ws, carpeta, tipo } = await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
   const url = await operate(async ({ integration, storage }) => {
     if (ws.integrationId !== integration.id || ws.storageContextId !== integration.storageContextId) throw new ErrorFichaViva(409, 'La conexión de Drive cambió');
     if (!storage.copyFile) throw new ErrorFichaViva(503, 'Drive no permite copiar archivos');
-    const destino = await findOrCreateChapterInterviewFolder(storage, carpeta.driveFolderId, reunion.numero, reunion.tipo);
+    const destino = await findOrCreateChapterInterviewFolder(storage, carpeta.driveFolderId, reunion.numero, tipo);
     try {
       const copyInput = { fileId, name: reunion.tipo === 'estructura' ? 'Grabación · Reunión de estructura' : `Grabación · Capítulo ${reunion.numero}`, parentFolderId: destino.providerFileId, ...(resourceKey ? { resourceKey } : {}) };
       let copia;
@@ -238,7 +239,7 @@ export async function subirNotasSesion(proyectoId: string, reunionId: string, in
   const [reunion] = await db.select({ id: reunionesExtraccion.id, numero: reunionesExtraccion.numero, tipo: reunionesExtraccion.tipo }).from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id, reunionId), eq(reunionesExtraccion.proyectoId, proyectoId)));
   if (!reunion) throw new ErrorFichaViva(404, 'Sesión no encontrada en este proyecto');
   if('omitUpload' in input)return omitirArchivoSesion(proyectoId,reunionId,'notasGeminiUrl',actor,operate);
-  const { ws, carpeta } = await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
+  const { ws, carpeta, tipo } = await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
   const url = await operate(async ({ integration, storage }) => {
     if (ws.integrationId !== integration.id || ws.storageContextId !== integration.storageContextId) throw new ErrorFichaViva(409, 'La conexión de Drive cambió');
     const source='driveUrl' in input?await readEditorialDriveSource(input.driveUrl,storage):input;
@@ -246,7 +247,7 @@ export async function subirNotasSesion(proyectoId: string, reunionId: string, in
     if(!content.length||content.length>20*1024**2||content.toString('base64')!==source.contentBase64)throw new ErrorFichaViva(400,'El archivo debe pesar entre 1 byte y 20 MB');
     if(!ext||!MIME_TYPES_NOTAS[ext]||/[\\/\x00-\x1f]/.test(source.name))throw new ErrorFichaViva(400,'Selecciona un PDF, Word o archivo de texto');
     if (!storage.uploadFile) throw new ErrorFichaViva(503, 'Drive no permite subir archivos');
-    const destino = await findOrCreateChapterInterviewFolder(storage, carpeta.driveFolderId, reunion.numero, reunion.tipo);
+    const destino = await findOrCreateChapterInterviewFolder(storage, carpeta.driveFolderId, reunion.numero, tipo);
     const file = await storage.uploadFile({ name: source.name, mimeType: MIME_TYPES_NOTAS[ext]!, parentFolderId: destino.providerFileId, content });
     return `https://drive.google.com/file/d/${file.providerFileId}/view`;
   });
@@ -264,13 +265,13 @@ export async function subirVideoSesion(proyectoId:string,reunionId:string,stream
   if(!reunion)throw new ErrorFichaViva(404,'Sesión no encontrada en este proyecto');
   if(!reunion.realizada)throw new ErrorFichaViva(409,'Marca primero la reunión como realizada');
   if(!mime.startsWith('video/'))throw new ErrorFichaViva(400,'Selecciona un archivo de video');
-  const {ws,carpeta}=await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
+  const {ws,carpeta,tipo}=await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
   const staged=await savePrivateMedia(stream,name,mime);
   try{
     const url=await operate(async({integration,storage})=>{
       if(ws.integrationId!==integration.id||ws.storageContextId!==integration.storageContextId)throw new ErrorFichaViva(409,'La conexión de Drive cambió');
       if(!storage.uploadFile)throw new ErrorFichaViva(503,'Drive no permite subir archivos');
-      const destino=await findOrCreateChapterInterviewFolder(storage,carpeta.driveFolderId,reunion.numero,reunion.tipo);
+      const destino=await findOrCreateChapterInterviewFolder(storage,carpeta.driveFolderId,reunion.numero,tipo);
       const content=privateMediaStream(staged.storageKey);
       try{const file=await storage.uploadFile({name:staged.name,mimeType:mime,parentFolderId:destino.providerFileId,content});return `https://drive.google.com/file/d/${file.providerFileId}/view`;}finally{content.destroy();}
     });
@@ -370,10 +371,10 @@ async function omitirArchivoSesion(proyectoId:string,reunionId:string,campo:'vid
  assertDevelopmentFileOmission();
  const [reunion]=await db.select().from(reunionesExtraccion).where(and(eq(reunionesExtraccion.id,reunionId),eq(reunionesExtraccion.proyectoId,proyectoId)));
  if(!reunion)throw new ErrorFichaViva(404,'Sesión no encontrada');
- const {ws,carpeta}=await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
+ const {ws,carpeta,tipo}=await obtenerCarpetaExtraccionesContenido(proyectoId,reunion.tipo);
  return operate(async({integration,storage})=>{
   if(ws.integrationId!==integration.id||ws.storageContextId!==integration.storageContextId)throw new ErrorFichaViva(409,'La conexión de Drive cambió');
-  const folder=await findOrCreateChapterInterviewFolder(storage,carpeta.driveFolderId,reunion.numero,reunion.tipo);
+  const folder=await findOrCreateChapterInterviewFolder(storage,carpeta.driveFolderId,reunion.numero,tipo);
   return db.transaction(async tx=>{
    const [updated]=await tx.update(reunionesExtraccion).set({[campo]:omittedFileUrl(folder.providerFileId)}).where(eq(reunionesExtraccion.id,reunionId)).returning();
    await registrarEvento(tx,{actorId:actor.id,accion:'EXTRACCION_ARCHIVO_OMITIDO_DESARROLLO',entityType:'proyecto',entityId:proyectoId,proyectoId,detalles:{reunionId,campo}});

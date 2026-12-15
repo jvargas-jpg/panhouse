@@ -17,6 +17,7 @@ import { ProjectPlanningSummary,StageTiming } from './ProjectPlanning';
 import { PreparationFiles } from './PreparationFiles';
 import { INITIAL_PREPARATION_DOCUMENTS } from '../../../shared/preparationDocuments';
 import { guideStageCopy } from './GuideStepLayout';
+import { EditorialInteraction, initialEditorialInteraction } from './EditorialInteraction';
 import type { PreparacionProyecto } from '../../../shared/operacionEspecialista';
 vi.stubGlobal('React',React);
 vi.mock('../auth/useAuth',()=>({useMe:()=>({data:{id:'spec',rol:'especialista'}})}));
@@ -38,6 +39,45 @@ function data(supervise=false):ProjectCommandCenter {
  } as unknown as ProjectCommandCenter;
 }
 describe('Navegación y guía editorial',()=>{
+ it('conserva la espera de asignación y marca la edición terminada sin animar entregas',()=>{
+  const path=data().guide!.paths[0];
+  let html=render(<EditorialInteraction interaction={initialEditorialInteraction(path,'Autora')}/>);
+  expect(html).toContain('Esperando asignación de Editor');expect(html).not.toContain('is-moving');
+  html=render(<EditorialInteraction interaction={initialEditorialInteraction({...path,state:'Completado'},'Autora')}/>);
+  expect(html).toContain('editorial-interaction is-complete');expect(html).not.toContain('is-moving');
+ });
+ it('representa el feedback de vuelta al Editor con la espera del Autor',()=>{
+  const html=render(<EditorialInteraction interaction={{editorName:'Pedro',authorName:'Autora',complete:false,editorStatus:'Aplicando feedback de capítulos 2',authorStatus:'Esperando capítulos 2 con feedback aplicado para revisar o aprobar'}}/>);
+  expect(html).toContain('editorial-interaction to-editor');expect(html).toContain('Ajustes del Editor');expect(html).toContain('editorial-actor editorial-actor-0 is-active');expect(html).not.toContain('editorial-actor editorial-actor-1 is-active');
+ });
+ it('muestra Editor y Autor desde el inicio de edición sin materiales ni seguimiento nuevo',()=>{
+  const center=data(),base=center.guide!.paths[0];
+  center.ficha={...center.ficha,authors:[{id:'author',name:'Autora de prueba'}]} as ProjectCommandCenter['ficha'];
+  center.guide!.paths=[{...base,assignee:'Pedro',assignedAt:'2026-12-14T11:33:00Z',waitingSince:'2026-12-14T11:33:00Z',waitingFor:'Editor',currentStep:'Inicio de edición',requirements:[{id:'editor',label:'Editor asignado por Jefatura de Edición',satisfied:true,source:'project_assignments'},{id:'manuscript',label:'Material editorial disponible',satisfied:false,source:'proyectos'}]}];
+  const html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=edicion');
+  expect(html).toContain('aria-label="Interacción entre Editor y Autor"');expect(html).toContain('Pedro');expect(html).toContain('Autora de prueba');
+  expect(html).toContain('Preparando el inicio de edición');expect(html).toContain('Esperando la entrega del Editor');expect(html).toContain('Preparando entrega');
+  expect(html.match(/class="editorial-silhouette"/g)).toHaveLength(2);
+  const section=html.split('aria-label="Edición"')[1].split('class="pg-final-disclosure"')[0];
+  for(const removed of ['Asignado a','Asignación</dt>','Editor asignado por Jefatura','Material editorial disponible','Para continuar necesitas','No necesitas hacer nada aquí','Esperando desde:','Trabajar en otro proceso'])expect(section).not.toContain(removed);
+  expect(section).toMatch(/class="editorial-continue" disabled="">Continuar<\/button>/);
+  expect(section.match(/>Continuar<\/button>/g)).toHaveLength(1);
+  Object.assign(center.guide!.paths[0],{state:'Completado',waitingFor:null,canContinue:true});
+  const completed=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=edicion');
+  expect(completed).toContain('class="editorial-continue is-ready">Continuar</button>');
+  center.guide!.editable=false;
+  const supervise=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=edicion');
+  expect(supervise).toContain('class="editorial-continue" disabled="">Continuar</button>');
+ });
+ it('muestra revisión del Autor y conserva el envío de capítulos pendiente',()=>{
+  const center=data(),base=center.guide!.paths[0];
+  center.guide!.paths=[{...base,assignee:'Pedro',waitingFor:'Autor',currentStep:'Esperando feedback del Autor · Capítulo 2',requirements:[{id:'editor',label:'Editor asignado',satisfied:true,source:'project_assignments'}]}];
+  let html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=edicion');
+  expect(html).toContain('Revisión del Autor');expect(html).toContain('Revisando la entrega editorial · Capítulo 2');expect(html).toContain('Esperando la respuesta del Autor');
+  Object.assign(center.guide!.paths[0],{waitingFor:null,canOperate:true,action:{kind:'chapter_author',chapter:2,label:'Enviar capítulo'}});
+  html=render(<ProjectGuide id="qa" data={center}/>,'/proyectos/qa?proceso=edicion');
+  expect(html).toContain('Envío al Autor pendiente');expect(html).toContain('Esperando el envío del capítulo 2');expect(html).toContain('Fecha de envío al Autor');expect(html).not.toContain('Revisión del Autor');
+ });
  it.each(['package_ready','final_package'] as const)('Diseño tiene una sola guía de paquete final en %s, sin el registro manual anticipado',stage=>{
   const center=data(),base=center.guide!.paths[0];
   center.guide!.currentPath='diseno';center.guide!.paths=[{...base,id:'diseno',label:'Diseño',designHandoff:true,waitingFor:stage==='final_package'?'Diseñador externo':null,requirements:[],currentStep:stage==='package_ready'?'Solicitar paquete final':'En espera del diseñador'}];

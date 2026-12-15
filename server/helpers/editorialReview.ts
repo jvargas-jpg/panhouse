@@ -21,6 +21,9 @@ import {editorialDriveUrl,readEditorialDriveSource} from './editorialFileSource.
 
 import {assertDevelopmentFileOmission} from './developmentFiles.js';
 import {isOmittedFileId,OMITTED_FILE_PREFIX,omittedFileUrl} from '../../shared/developmentFiles.js';
+import {rawChapterScopeFor} from './crudoChapters.js';
+import {PRELIMINARY_SLOTS} from '../../shared/editorialAssets.js';
+import {crudoManuscriptContext} from './crudoManuscript.js';
 
 const fileSchema=z.object({name:z.string().trim().min(1).max(180),contentBase64:z.string().min(4).max(28_000_000)}).strict();
 const titlesSchema=z.array(z.string().trim().min(2).max(200)).min(1).max(5).refine(t=>new Set(t.map(s=>s.toLocaleLowerCase())).size===t.length,'No repitas los títulos propuestos');
@@ -45,6 +48,8 @@ function latest(rows:ReviewRow[],kind:EditorialReviewMetadata['kind'],number?:nu
   return rows.filter(r=>r.editorialReview?.kind===kind&&(kind!=='chapter'||r.editorialReview.chapterNumber===number)).sort((a,b)=>b.editorialReview!.version-a.editorialReview!.version)[0]??null;
 }
 async function chapterNumbers(projectId:string,client:typeof db|Tx){
+  const raw=await rawChapterScopeFor(projectId,client);
+  if(raw.applies)return raw.numbers;
   const chapters=await client.select({number:capitulos.numero}).from(capitulos).where(eq(capitulos.proyectoId,projectId));
   const sessions=await client.select({number:reunionesExtraccion.numero}).from(reunionesExtraccion).where(and(eq(reunionesExtraccion.proyectoId,projectId),eq(reunionesExtraccion.tipo,'capitulo')));
   return [...new Set([...chapters,...sessions].map(c=>c.number))].sort((a,b)=>a-b);
@@ -65,20 +70,24 @@ export async function getEditorialReviewGuide(projectId:string,actor:Authenticat
       feedback:r.feedback,requestedAt:r.requestedAt.toISOString(),decidedAt:r.decidedAt?.toISOString()??null,file:file?{name:file.name,url:`/api/editores/proyectos/${projectId}/revisiones/${r.id}/archivo`}:null};
   });
   const snapshot=(r:ReviewRow|null)=>r?snapshots.find(s=>s.id===r.id)!:null;
-  const numbers=await chapterNumbers(projectId,db);
-  const chapters=numbers.map(number=>({number,latest:snapshot(latest(rows,'chapter',number)),history:snapshots.filter(r=>r.metadata.kind==='chapter'&&r.metadata.chapterNumber===number).sort((a,b)=>b.metadata.version-a.metadata.version)}));
+  const raw=await rawChapterScopeFor(projectId);
+  const tripa=await crudoManuscriptContext(projectId);
+  const numbers=tripa.applies?[]:await chapterNumbers(projectId,db);
+  const chapters=numbers.map(number=>({number,...(raw.applies?{source:raw.chapters.find(c=>c.numero===number)?.crudoAutor??null}:{}),latest:snapshot(latest(rows,'chapter',number)),history:snapshots.filter(r=>r.metadata.kind==='chapter'&&r.metadata.chapterNumber===number).sort((a,b)=>b.metadata.version-a.metadata.version)}));
   const manuscript=snapshot(latest(rows,'manuscript')),titles=snapshot(latest(rows,'titles'));
-  const ready=await interviewsReady(p,db),allApproved=chapters.length>0&&chapters.every(c=>c.latest?.status==='approved'),assets=await listEditorialAssets(projectId),kitComplete=await kitReady(projectId);
+  const ready=await interviewsReady(p,db),allApproved=chapters.length>0&&chapters.every(c=>c.latest?.status==='approved')&&(!raw.applies||raw.confirmed),assets=await listEditorialAssets(projectId),kitComplete=await kitReady(projectId);
   const [account]=await db.select({id:users.id}).from(users).where(and(eq(users.autorId,p.autorId),eq(users.rol,'autor'),eq(users.activo,true)));
   const [service]=await db.select({code:servicios.codigo}).from(servicios).where(eq(servicios.id,p.servicioId));
   const authors=await db.execute<{names:string}>(sql`SELECT string_agg(a.nombre, ', ' ORDER BY a.nombre) names FROM autores a WHERE a.id=${p.autorId} OR a.id IN (SELECT autor_id FROM proyectos_autores WHERE proyecto_id=${p.id})`);
   const sessions=await db.select().from(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId,p.id)).orderBy(reunionesExtraccion.numero);
   const changes=await db.select().from(reunionExtraccionSolicitudes).where(and(eq(reunionExtraccionSolicitudes.proyectoId,p.id),eq(reunionExtraccionSolicitudes.estado,'pendiente')));
   return {projectId,title:p.tituloDefinitivo??p.titulo??'Proyecto editorial',authors:authors.rows[0]?.names??p.codigo,serviceCode:service?.code??'',
-    currentStep:!ready?'interviews':!allApproved?'chapters':!kitComplete?'kit':!manuscript&&!p.audiocapitulosContinuadoEn?'audio':manuscript?.status!=='approved'?'manuscript':titles?.status!=='approved'?'titles':'complete',
+    ...(raw.applies?{mode:'crudo_chapter' as const,scopeConfirmed:raw.confirmed,rawChaptersComplete:raw.confirmed&&chapters.length>0&&chapters.every(c=>c.source),preliminariesComplete:PRELIMINARY_SLOTS.every(slot=>assets.some(a=>a.slot===slot))}:{}),
+    ...(tripa.applies?{mode:'crudo_manuscript' as const,rawManuscript:tripa.source,preliminariesComplete:tripa.preliminariesComplete}:{}),
+    currentStep:tripa.applies?manuscript?.status!=='approved'?'manuscript':titles?.status!=='approved'?'titles':'complete':!ready?'interviews':!allApproved?'chapters':!kitComplete?'kit':!manuscript&&!p.audiocapitulosContinuadoEn?'audio':manuscript?.status!=='approved'?'manuscript':titles?.status!=='approved'?'titles':'complete',
     blockedReason:await projectBlocked(p,db),authorHasAccount:!!account,chapters,manuscript,titles,history:snapshots,selectedTitle:titles?.response?.selectedTitle??null,
     assets:assets.map(a=>({...a,omitUpload:isOmittedFileId(a.driveFileId),url:isOmittedFileId(a.driveFileId)?omittedFileUrl(a.driveFileId.slice(OMITTED_FILE_PREFIX.length)):`https://drive.google.com/file/d/${a.driveFileId}/view`,createdAt:a.createdAt.toISOString()})),kitComplete,audioStepContinuedAt:p.audiocapitulosContinuadoEn?.toISOString()??null,
-    extraction:service?.code==='EF'&&sessions.length?{allowEarlyCompletion:allowEarlyMeetingCompletion(),sesiones:sessions.sort((a,b)=>Number(b.tipo==='estructura')-Number(a.tipo==='estructura')||a.numero-b.numero).map(s=>{
+    extraction:service?.code==='EF'&&sessions.length?{allowEarlyCompletion:allowEarlyMeetingCompletion(),sesiones:sessions.filter((s):s is typeof s&{tipo:'estructura'|'capitulo'}=>s.tipo!=='operativa').sort((a,b)=>Number(b.tipo==='estructura')-Number(a.tipo==='estructura')||a.numero-b.numero).map(s=>{
       const c=changes.find(c=>c.reunionId===s.id);
       return {id:s.id,numero:s.numero,tipo:s.tipo,fechaHora:s.fechaHora?.toISOString()??null,duracionMinutos:s.duracionMinutos,realizada:s.realizada,meetUrl:s.meetUrl,videoUrl:s.videoUrl,notasGeminiUrl:s.notasGeminiUrl,
         solicitudCambio:c?.solicitadoPor==='autor'?{id:c.id,fechaHoraPropuesta:c.fechaHoraPropuesta.toISOString(),motivo:c.motivo}:null,
@@ -91,6 +100,8 @@ export async function continueEditorialAudio(projectId:string,actor:Authenticate
   const p=await editorProject(projectId,actor,tx,true),blocked=await projectBlocked(p,tx);
   ensure(!blocked,blocked??'El proyecto no está disponible');
   const numbers=await chapterNumbers(projectId,tx),rows=await reviews(projectId,tx);
+  const raw=await rawChapterScopeFor(projectId,tx);
+  ensure(!raw.applies||raw.confirmed,'El Autor debe confirmar y entregar el último capítulo antes de continuar');
   ensure(numbers.length>0&&numbers.every(number=>latest(rows,'chapter',number)?.status==='approved'),'Completa la aprobación de los capítulos antes de continuar');
   ensure(await kitReady(projectId,tx),'Completa el kit editorial antes de continuar');
   if(!p.audiocapitulosContinuadoEn){
@@ -152,6 +163,12 @@ export async function submitEditorialReview(projectId:string,input:SubmitEditori
   if(input.kind==='titles')titlesSchema.parse(input.proposedTitles);
   return operate(async({integration,storage})=>db.transaction(async tx=>{
     const p=await editorProject(projectId,actor,tx,true);
+    const tripa=await crudoManuscriptContext(projectId,tx);
+    if(tripa.applies){
+      ensure(input.kind!=='chapter','Crudo Tripa se edita y aprueba como un libro completo',400);
+      ensure(tripa.source,'Espera a que el Autor entregue su tripa completa');
+      ensure(tripa.preliminariesComplete,'Espera los preliminares del Autor o su confirmación de que están incluidos en la tripa');
+    }
     const rows=await reviews(projectId,tx),repeated=rows.find(r=>r.editorialReview?.requestKey===input.requestKey);
     if(repeated){
       ensure(repeated.editorialReview?.kind===input.kind&&repeated.editorialReview.chapterNumber===input.chapterNumber,'Esta clave de envío ya pertenece a otra entrega');
@@ -174,15 +191,22 @@ export async function submitEditorialReview(projectId:string,input:SubmitEditori
       ensure(input.chapterNumber,'Indica el número del capítulo',400);
       ensure(!latest(rows,'manuscript'),'La revisión de la tripa completa ya comenzó');
       let [chapter]=await tx.select().from(capitulos).where(and(eq(capitulos.proyectoId,p.id),eq(capitulos.numero,input.chapterNumber)));
+      const raw=await rawChapterScopeFor(p.id,tx);
+      if(raw.applies)ensure(chapter?.crudoAutor,'Espera a que el Autor entregue el crudo de este capítulo antes de editarlo');
       if(!chapter)[chapter]=await tx.insert(capitulos).values({proyectoId:p.id,numero:input.chapterNumber}).returning();
       const today=diaCaracas(new Date());
       await tx.update(capitulos).set({fechaInicioEditor:chapter!.fechaInicioEditor??today,fechaEntregaEditor:today,fechaEnvioAutor:today,fechaRespuestaReal:null,fechaPautadaFeedback:calcularFechaPautadaFeedbackCapitulo(today)}).where(eq(capitulos.id,chapter!.id));
       const sync=await sincronizarCapituloEditorial(tx,chapter!.id,'editor',true);ensure(sync,'No se pudo preparar el capítulo');
       workItemId=sync.workItemId;originId=chapter!.id;
     }else{
+      const raw=await rawChapterScopeFor(p.id,tx);
+      ensure(!raw.applies||raw.confirmed&&raw.numbers.length>0&&raw.numbers.every(n=>raw.chapters.some(c=>c.numero===n&&c.crudoAutor)),'El Autor debe entregar todos sus capítulos y confirmar el último antes de revisar la tripa');
       const numbers=await chapterNumbers(p.id,tx);
-      ensure(numbers.length>0&&numbers.every(n=>latest(rows,'chapter',n)?.status==='approved'),'Todos los capítulos deben estar aprobados por el Autor');
-      if(input.kind==='manuscript'){ensure(input.chaptersConfirmed===true,'Confirma que la tripa incluye todos los capítulos aprobados',400);ensure(await kitReady(p.id,tx),'Completa el kit editorial y los preliminares antes de enviar la tripa');ensure(p.audiocapitulosContinuadoEn||latest(rows,'manuscript'),'Abre Audiocapítulos y pulsa Continuar antes de enviar la tripa');}
+      if(!tripa.applies)ensure(numbers.length>0&&numbers.every(n=>latest(rows,'chapter',n)?.status==='approved'),'Todos los capítulos deben estar aprobados por el Autor');
+      if(input.kind==='manuscript'){
+       ensure(input.chaptersConfirmed===true,tripa.applies?'Confirma que la tripa editada incluye los preliminares del Autor':'Confirma que la tripa incluye todos los capítulos aprobados',400);
+       if(!tripa.applies){ensure(await kitReady(p.id,tx),'Completa el kit editorial y los preliminares antes de enviar la tripa');ensure(p.audiocapitulosContinuadoEn||latest(rows,'manuscript'),'Abre Audiocapítulos y pulsa Continuar antes de enviar la tripa');}
+      }
       else ensure(latest(rows,'manuscript')?.status==='approved','El Autor debe aprobar la tripa completa antes de elegir el título');
       workItemId=await crearWorkItemSiNoExiste(tx,{proyectoId:p.id,tipo:'edicion',businessKey:'tripa_completa'});originId=workItemId;
     }
@@ -283,7 +307,8 @@ export async function applyEditorialReviewDecision(tx:Tx,r:ReviewRow,p:typeof pr
   if(metadata.kind==='chapter'){
     await tx.update(capitulos).set({fechaRespuestaReal:diaCaracas(new Date())}).where(eq(capitulos.id,r.originId));
     const numbers=await chapterNumbers(p.id,tx),rows=await reviews(p.id,tx);
-    if(approved&&numbers.length>0&&numbers.every(n=>latest(rows,'chapter',n)?.status==='approved')){
+    const raw=await rawChapterScopeFor(p.id,tx);
+    if(approved&&(!raw.applies||raw.confirmed)&&numbers.length>0&&numbers.every(n=>latest(rows,'chapter',n)?.status==='approved')){
       const nextId=await crearWorkItemSiNoExiste(tx,{proyectoId:p.id,tipo:'edicion',businessKey:'tripa_completa'});
       await tx.update(workItems).set({estado:'en_progreso'}).where(and(eq(workItems.id,nextId),eq(workItems.estado,'pendiente')));
     }

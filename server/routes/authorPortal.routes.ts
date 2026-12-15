@@ -19,6 +19,10 @@ import { decideEditorialReview, editorialDecisionSchema } from '../helpers/edito
 import {isPrivateEditorialFile,readEditorialPrivateFile} from '../helpers/editorialPrivateFiles.js';
 import {decideDesignAuthor} from '../helpers/designJourney.js';
 import {DriveIntegrationError} from '../modules/integrations/google-drive/errors.js';
+import {authorRawChapters,submitRawChapter,rawChapterSchema,rawChapterContent} from '../helpers/crudoChapters.js';
+import {uploadEditorialAsset,editorialAssetUploadSchema,authorPreliminaryContent} from '../helpers/editorialAssets.js';
+import {authorRawManuscript,submitRawManuscript,rawManuscriptSchema,rawManuscriptContent} from '../helpers/crudoManuscript.js';
+import {authorSelloSource,submitSelloSource,selloSourceSchema,selloSourceContent} from '../helpers/selloSource.js';
 const id=z.string().uuid(),text=z.string().trim().min(1).max(5000);
 const decision=z.object({decision:z.enum(['approved','changes_requested']),feedback:z.string().trim().max(20000).optional()}).strict();
 const external=decision.extend({external:z.object({channel:z.enum(['correo','whatsapp','otro']),receivedAt:z.string().datetime({offset:true}),evidence:text,reason:z.string().trim().min(10).max(5000)}).strict()}).strict();
@@ -51,6 +55,29 @@ export async function authorPortalRoutes(app:FastifyInstance){
     catch(error){const e=error as {status?:number;message:string};if(e.status)throw new AuthorPortalError(e.status,e.message);throw error;}
   });
   app.get('/projects',{preHandler:author},async req=>({projects:await authorProjects(req.user!)}));
+  app.get('/projects/:id/sello-source',{preHandler:author},async req=>authorSelloSource(id.parse((req.params as {id:string}).id),req.user!));
+  app.post('/projects/:id/sello-source',{preHandler:author,bodyLimit:28_100_000},async req=>submitSelloSource(id.parse((req.params as {id:string}).id),selloSourceSchema.parse(req.body),req.user!));
+  app.get('/projects/:id/sello-source/content',{preHandler:author},async(req,reply)=>{
+    const file=await selloSourceContent(id.parse((req.params as {id:string}).id),req.user!);
+    return reply.header('X-Content-Type-Options','nosniff').header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`).type(file.mimeType).send(file.content);
+  });
+  app.get('/projects/:id/raw-chapters',{preHandler:author},async req=>authorRawChapters(id.parse((req.params as {id:string}).id),req.user!));
+  app.get('/projects/:id/raw-manuscript',{preHandler:author},async req=>authorRawManuscript(id.parse((req.params as {id:string}).id),req.user!));
+  app.post('/projects/:id/raw-manuscript',{preHandler:author,bodyLimit:28_100_000},async req=>submitRawManuscript(id.parse((req.params as {id:string}).id),rawManuscriptSchema.parse(req.body),req.user!));
+  app.get('/projects/:id/raw-manuscript/content',{preHandler:author},async(req,reply)=>{
+    const file=await rawManuscriptContent(id.parse((req.params as {id:string}).id),req.user!);
+    return reply.header('X-Content-Type-Options','nosniff').header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`).type(file.mimeType).send(file.content);
+  });
+  app.post('/projects/:id/raw-chapters',{preHandler:author,bodyLimit:28_100_000},async req=>submitRawChapter(id.parse((req.params as {id:string}).id),rawChapterSchema.parse(req.body),req.user!));
+  app.get('/projects/:id/raw-chapters/:number/content',{preHandler:author},async(req,reply)=>{
+    const p=z.object({id,number:z.coerce.number().int().min(1).max(200)}).parse(req.params),file=await rawChapterContent(p.id,p.number,req.user!);
+    return reply.header('X-Content-Type-Options','nosniff').header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`).type(file.mimeType).send(file.content);
+  });
+  app.post('/projects/:id/preliminaries',{preHandler:author,bodyLimit:70_100_000},async req=>uploadEditorialAsset(id.parse((req.params as {id:string}).id),editorialAssetUploadSchema.parse(req.body),req.user!));
+  app.get('/projects/:id/preliminaries/:assetId/content',{preHandler:author},async(req,reply)=>{
+    const p=z.object({id,assetId:id}).parse(req.params),file=await authorPreliminaryContent(p.id,p.assetId,req.user!);
+    return reply.header('X-Content-Type-Options','nosniff').header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`).type(file.mimeType).send(file.content);
+  });
   app.get('/projects/:id/cover',{preHandler:author},async(req,reply)=>{const projectId=id.parse((req.params as {id:string}).id);await portalProject(projectId,req.user!);const cover=await currentBookCover(projectId);ensure(cover,'Portada no disponible',404);return servePrivateMedia(req,reply,cover);});
   app.get('/projects/:id',{preHandler:author},async req=>{
     const projectId=id.parse((req.params as {id:string}).id);await portalProject(projectId,req.user!);

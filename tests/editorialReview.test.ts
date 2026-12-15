@@ -54,6 +54,116 @@ async function fixture(chapterCount=1){
   return {app,p,editor,author,specialist,call,send,decide,guide,approveChapter,continueAudio};
 }
 describe('Guía de edición: capítulos, tripa y títulos',()=>{
+  it.each([true,false])('Crudo Tripa: original del Autor, preliminares incluidos=%s, revisiones completas y elección de título',async(preliminariesIncluded)=>{
+    const f=await fixture();try{
+      await db.update(servicios).set({codigo:'CR'}).where(eq(servicios.id,f.p.servicioId));
+      await db.update(fichasTrazabilidad).set({ingresoServicioSubtipoCrudo:'Tripa',capitulosPactados:'8'}).where(eq(fichasTrazabilidad.proyectoId,f.p.id));
+      await db.delete(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId,f.p.id));
+      await db.delete(editorialAssets).where(eq(editorialAssets.projectId,f.p.id));
+      const rawUrl=`/api/autor/projects/${f.p.id}/raw-manuscript`,prelimUrl=`/api/autor/projects/${f.p.id}/preliminaries`;
+      const center=async()=>(await f.call('GET',`/api/proyectos/${f.p.id}/command-center`,'specialist')).json();
+      let g=await f.guide();expect(g.mode).toBe('crudo_manuscript');expect(g.currentStep).toBe('manuscript');expect(g.chapters).toHaveLength(0);
+      let c=await center(),path=c.guide.paths.find((p:any)=>p.id==='edicion');expect(path.waitingFor).toBe('Autor');expect(path.editorialTracking.editorStatus).toBe('Esperando la tripa completa del Autor');
+      const clock=c.guide.planning.activities.find((a:any)=>a.id===path.timingActivityId);expect(clock.responsibleActor).toBe('Autor');expect(c.guide.planning.activities.some((a:any)=>a.id.startsWith('chapter:'))).toBe(false);
+      expect((await f.send({kind:'manuscript',chaptersConfirmed:true})).statusCode).toBe(409);expect(drive.uploads).not.toHaveBeenCalled();
+      expect((await f.send({})).statusCode).toBe(400);
+      const input={requestKey:randomUUID(),preliminariesIncluded,file};
+      expect((await f.call('POST',rawUrl,'editor',input)).statusCode).toBe(403);expect((await f.call('POST',rawUrl,'outsider',input)).statusCode).toBe(404);
+      const delivered=await f.call('POST',rawUrl,'author',input);expect(delivered.statusCode,delivered.body).toBe(200);
+      const repeated=await f.call('POST',rawUrl,'author',input);expect(repeated.statusCode,repeated.body).toBe(200);expect(repeated.json()).toEqual(delivered.json());expect(drive.uploads).toHaveBeenCalledTimes(1);
+      expect((await f.call('GET',rawUrl+'/content','author')).statusCode).toBe(200);
+      expect((await f.call('GET',rawUrl+'/content','outsider')).statusCode).toBe(404);
+      expect((await f.call('GET',`/api/editores/proyectos/${f.p.id}/tripa-original`)).statusCode).toBe(200);
+      let progress=(await f.call('GET',rawUrl,'author')).json();expect(progress.preliminariesComplete).toBe(preliminariesIncluded);expect(progress.canSubmit).toBe(false);
+      if(!preliminariesIncluded){
+        expect((await f.send({kind:'manuscript',chaptersConfirmed:true})).statusCode).toBe(409);
+        expect((await f.call('POST',`/api/editores/proyectos/${f.p.id}/documentos`,'editor',{slot:'prologue',requestKey:randomUUID(),file})).statusCode).toBe(403);
+        for(const slot of ['about_author','prologue','dedication','acknowledgments']){const r=await f.call('POST',prelimUrl,'author',{slot,requestKey:randomUUID(),file});expect(r.statusCode,r.body).toBe(200);}
+      }else expect((await f.call('POST',prelimUrl,'author',{slot:'prologue',requestKey:randomUUID(),file})).statusCode).toBe(409);
+      g=await f.guide();expect(g.preliminariesComplete).toBe(true);expect(g.kitComplete).toBe(false);expect(g.audioStepContinuedAt).toBeNull();
+      c=await center();path=c.guide.paths.find((p:any)=>p.id==='edicion');expect(path.editorialTracking.editorStatus).toBe('Editando la tripa completa');expect(path.waitingFor).toBe('Editor');
+      const first=await f.send({kind:'manuscript',chaptersConfirmed:true});expect(first.statusCode,first.body).toBe(200);
+      expect((await f.send({kind:'titles',file:undefined,proposedTitles:['El libro del Autor']})).statusCode).toBe(409);
+      expect((await f.decide(first.json().id,{decision:'changes_requested',feedback:'Sin archivo'})).statusCode).toBe(400);
+      expect((await f.decide(first.json().id,{decision:'changes_requested',file})).statusCode).toBe(200);
+      g=await f.guide();expect(g.manuscript.status).toBe('changes_requested');expect(g.manuscript.response.feedbackFile).toBeTruthy();
+      expect((await f.call('GET',`/api/editores/proyectos/${f.p.id}/revisiones/${first.json().id}/feedback`)).statusCode).toBe(200);
+      const second=await f.send({kind:'manuscript',expectedVersion:1,chaptersConfirmed:true});expect(second.statusCode,second.body).toBe(200);expect((await f.decide(second.json().id)).statusCode).toBe(200);
+      const titles=await f.send({kind:'titles',file:undefined,proposedTitles:['El libro del Autor','El primer camino']});expect(titles.statusCode,titles.body).toBe(200);expect((await f.decide(titles.json().id,{decision:'changes_requested'})).statusCode).toBe(200);
+      c=await center();expect(c.guide.paths.find((p:any)=>p.id==='edicion').canContinue).toBe(false);
+      const nextTitles=await f.send({kind:'titles',file:undefined,expectedVersion:1,proposedTitles:['Una nueva historia']});expect(nextTitles.statusCode,nextTitles.body).toBe(200);expect((await f.decide(nextTitles.json().id,{decision:'approved',selectedTitle:'Una nueva historia'})).statusCode).toBe(200);
+      g=await f.guide();expect(g.currentStep).toBe('complete');expect(g.history.filter((r:any)=>r.metadata.kind==='manuscript')).toHaveLength(2);expect(g.history.filter((r:any)=>r.metadata.kind==='titles')).toHaveLength(2);
+      c=await center();expect(c.guide.paths.find((p:any)=>p.id==='edicion')).toMatchObject({canContinue:true,editorialTracking:{mode:'crudo_manuscript',complete:true,approvedTitle:'Una nueva historia'}});
+      progress=(await f.call('GET',rawUrl,'author')).json();expect(progress.source).toEqual(delivered.json());expect(progress.selectedTitle).toBe('Una nueva historia');expect(progress.canSubmitPreliminaries).toBe(false);
+    }finally{await f.app.close();}
+  });
+  it('Crudo Capítulo: el Autor entrega uno por uno, aprueba las ediciones y entrega los preliminares antes de la tripa',async()=>{
+    const f=await fixture();try{
+      await db.update(servicios).set({codigo:'CR'}).where(eq(servicios.id,f.p.servicioId));
+      await db.update(fichasTrazabilidad).set({ingresoServicioSubtipoCrudo:'Capítulo',capitulosPactados:null}).where(eq(fichasTrazabilidad.proyectoId,f.p.id));
+      await db.delete(reunionesExtraccion).where(eq(reunionesExtraccion.proyectoId,f.p.id));
+      await db.delete(editorialAssets).where(eq(editorialAssets.projectId,f.p.id));
+      const rawUrl=`/api/autor/projects/${f.p.id}/raw-chapters`,prelimUrl=`/api/autor/projects/${f.p.id}/preliminaries`,assetUrl=`/api/editores/proyectos/${f.p.id}/documentos`;
+      const raw=(number:number,finalChapter=false)=>f.call('POST',rawUrl,'author',{number,finalChapter,requestKey:randomUUID(),file});
+      const asset=(slot:string,role:'author'|'editor'='author')=>f.call('POST',role==='author'?prelimUrl:assetUrl,role,{slot,requestKey:randomUUID(),file});
+      let g=await f.guide();expect(g.mode).toBe('crudo_chapter');expect(g.currentStep).toBe('chapters');expect(g.chapters).toHaveLength(0);
+      let progress=(await f.call('GET',rawUrl,'author')).json();expect(progress).toMatchObject({canSubmit:true,nextNumber:1,scopeConfirmed:false,canSubmitPreliminaries:false});
+      expect((await f.call('POST',rawUrl,'editor',{number:1,requestKey:randomUUID(),file})).statusCode).toBe(403);
+      expect((await f.call('GET',rawUrl,'outsider')).statusCode).toBe(404);
+      expect((await f.send({})).statusCode).toBe(409);expect(drive.uploads).not.toHaveBeenCalled();
+      expect((await asset('prologue')).statusCode).toBe(409);
+      const initial=(await f.call('GET',`/api/proyectos/${f.p.id}/command-center`,'specialist')).json().guide.paths.find((p:any)=>p.id==='edicion');
+      expect(initial.waitingFor).toBe('Autor');expect(initial.editorialTracking.editorStatus).toBe('Esperando entrega de capítulo del Autor');
+      expect((await raw(2)).statusCode).toBe(409);
+      const first=await raw(1);expect(first.statusCode,first.body).toBe(200);
+      g=await f.guide();expect(g.chapters[0].source).toMatchObject({submittedBy:f.author.id});
+      expect((await f.call('GET',`/api/editores/proyectos/${f.p.id}/crudos/1`)).statusCode).toBe(200);
+      expect((await f.call('GET',`/api/autor/projects/${f.p.id}/raw-chapters/1/content`,'outsider')).statusCode).toBe(404);
+      let edited=await f.send({});expect(edited.statusCode,edited.body).toBe(200);
+      expect((await raw(2)).statusCode).toBe(409);
+      expect((await f.decide(edited.json().id,{decision:'changes_requested',feedback:'Los comentarios deben ir en el archivo'})).statusCode).toBe(400);
+      expect((await f.decide(edited.json().id,{decision:'changes_requested',feedback:'Ajustar el cierre',file})).statusCode).toBe(200);
+      edited=await f.send({expectedVersion:1});expect(edited.statusCode,edited.body).toBe(200);
+      expect((await f.decide(edited.json().id)).statusCode).toBe(200);
+      expect((await f.guide()).currentStep).toBe('chapters');
+      progress=(await f.call('GET',rawUrl,'author')).json();expect(progress).toMatchObject({nextNumber:2,canSubmit:true,scopeConfirmed:false});
+      const second=await raw(2,true);expect(second.statusCode,second.body).toBe(200);
+      progress=(await f.call('GET',rawUrl,'author')).json();expect(progress).toMatchObject({nextNumber:null,rawChaptersComplete:true,canSubmitPreliminaries:true,scopeConfirmed:true});
+      expect((await raw(3)).statusCode).toBe(409);
+      expect((await f.send({kind:'manuscript',chaptersConfirmed:true})).statusCode).toBe(409);
+      const secondEdited=await f.send({chapterNumber:2});expect(secondEdited.statusCode,secondEdited.body).toBe(200);expect((await f.decide(secondEdited.json().id)).statusCode).toBe(200);
+      g=await f.guide();expect(g.currentStep).toBe('kit');expect(g.preliminariesComplete).toBe(false);
+      expect((await asset('prologue','editor')).statusCode).toBe(403);
+      expect((await asset('synopsis')).statusCode).toBe(403);
+      for(const slot of ['about_author','prologue','dedication','acknowledgments']){const r=await asset(slot);expect(r.statusCode,r.body).toBe(200);}
+      for(const slot of ['synopsis','summary']){const r=await asset(slot,'editor');expect(r.statusCode,r.body).toBe(200);}
+      g=await f.guide();expect(g.kitComplete).toBe(true);expect(g.preliminariesComplete).toBe(true);
+      await f.continueAudio();
+      const manuscript=await f.send({kind:'manuscript',chaptersConfirmed:true});expect(manuscript.statusCode,manuscript.body).toBe(200);
+      expect((await asset('prologue')).statusCode).toBe(409);
+      const titleBatch=['El viaje de Jhosep','Una historia para contar'];
+      expect((await f.send({kind:'titles',file:undefined,proposedTitles:titleBatch})).statusCode).toBe(409);
+      expect((await f.decide(manuscript.json().id,{decision:'changes_requested',feedback:'Ajustes de la tripa sin archivo'})).statusCode).toBe(400);
+      expect((await f.decide(manuscript.json().id,{decision:'changes_requested',file,feedback:'Comentarios dentro de la tripa adjunta'})).statusCode).toBe(200);
+      g=await f.guide();expect(g.currentStep).toBe('manuscript');expect(g.manuscript.status).toBe('changes_requested');
+      expect(g.manuscript.response.feedbackFile).toBeTruthy();
+      const feedback=await f.call('GET',`/api/editores/proyectos/${f.p.id}/revisiones/${manuscript.json().id}/feedback`);expect(feedback.statusCode,feedback.body).toBe(200);
+      const revisedManuscript=await f.send({kind:'manuscript',expectedVersion:1,chaptersConfirmed:true});expect(revisedManuscript.statusCode,revisedManuscript.body).toBe(200);
+      g=await f.guide();expect(g.manuscript.metadata.version).toBe(2);expect(g.manuscript.status).toBe('pending');expect(g.history.filter((r:any)=>r.metadata.kind==='manuscript')).toHaveLength(2);
+      expect((await f.decide(revisedManuscript.json().id)).statusCode).toBe(200);
+      const titles=await f.send({kind:'titles',file:undefined,proposedTitles:titleBatch});expect(titles.statusCode,titles.body).toBe(200);
+      expect((await f.decide(titles.json().id,{decision:'approved',selectedTitle:'Un título que no fue propuesto'})).statusCode).toBe(400);
+      expect((await f.decide(titles.json().id,{decision:'changes_requested'})).statusCode).toBe(200);
+      g=await f.guide();expect(g.currentStep).toBe('titles');expect(g.titles.status).toBe('changes_requested');expect(g.selectedTitle).toBeNull();
+      const current=(await f.call('GET',`/api/proyectos/${f.p.id}/command-center`,'specialist')).json().guide.paths.find((p:any)=>p.id==='edicion');expect(current.canContinue).toBe(false);expect(current.editorialTracking.complete).toBe(false);
+      expect((await f.send({kind:'titles',file:undefined,expectedVersion:1,proposedTitles:titleBatch})).statusCode).toBe(400);
+      const newTitles=await f.send({kind:'titles',file:undefined,expectedVersion:1,proposedTitles:['Las páginas de mi vida','Volver a escribir']});expect(newTitles.statusCode,newTitles.body).toBe(200);
+      g=await f.guide();expect(g.titles.metadata.version).toBe(2);expect(g.history.filter((r:any)=>r.metadata.kind==='titles')).toHaveLength(2);
+      expect((await f.decide(newTitles.json().id,{decision:'approved',selectedTitle:'Las páginas de mi vida'})).statusCode).toBe(200);
+      const final=(await f.call('GET',`/api/proyectos/${f.p.id}/command-center`,'specialist')).json().guide.paths.find((p:any)=>p.id==='edicion');
+      expect(final.editorialTracking).toMatchObject({mode:'crudo_chapter',complete:true,approvedTitle:'Las páginas de mi vida'});expect(final.canContinue).toBe(true);
+    }finally{await f.app.close();}
+  });
   it('presenta Audiocapítulos tras el kit y recuerda Continuar sin exigir ni fabricar audios',async()=>{
     const f=await fixture();try{
       const endpoint=`/api/editores/proyectos/${f.p.id}/audiocapitulos/continuar`;

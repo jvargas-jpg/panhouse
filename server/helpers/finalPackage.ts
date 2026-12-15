@@ -26,6 +26,7 @@ export async function projectWorkflowFactsMany(ids: string[], client: typeof db 
   const projects = await client.select({ p: proyectos, serviceCode: servicios.codigo, service: servicios,
     authorName:sql<string>`(select nombre from ${autores} where ${autores.id}=${proyectos.autorId})`,
     editorialAssets:factRows(editorialAssets,sql`${editorialAssets.projectId}=${proyectos.id}`),
+    authorPreliminarySlots:sql<string[]>`(select coalesce(jsonb_agg(distinct ea.slot),'[]'::jsonb) from editorial_assets ea join usuarios u on u.id=ea.uploaded_by where ea.project_id=${proyectos.id} and u.rol='autor')`,
     traceability: factRows(fichasTrazabilidad, sql`${fichasTrazabilidad.proyectoId}=${proyectos.id}`),
     editorId: sql<string | null>`case when exists(select 1 from project_assignments a where a.proyecto_id=${proyectos.id} and a.tipo='editor' and a.work_item_id is null) then (select a.usuario_id from project_assignments a where a.proyecto_id=${proyectos.id} and a.tipo='editor' and a.work_item_id is null and a.finalizado_en is null order by a.asignado_en desc,a.id desc limit 1) else ${proyectos.editorId} end`,
     correction: factRows(correcciones, sql`${correcciones.proyectoId}=${proyectos.id}`, sql`${correcciones.createdAt} desc, ${correcciones.id} desc`),

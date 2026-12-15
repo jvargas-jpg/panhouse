@@ -32,6 +32,7 @@ import { StageTiming, ProjectPlanningSummary } from './ProjectPlanning';
 import { canonicalGuideProcess, projectEntryPath } from './projectGuideNavigation';
 import { ProjectBookCover } from './ProjectBookCover';
 import {EditorialTrackingPanel} from './EditorialTrackingPanel';
+import {initialEditorialInteraction} from './EditorialInteraction';
 import {DesignHandoffPanel} from './DesignHandoffPanel';
 import './projectGuideClean.css';
 
@@ -59,6 +60,7 @@ function EditorialTitles({ id, data }: { id: string; data: ProjectCommandCenter 
  const cache=useQueryClient(),[title,setTitle]=useState(data.datosEditoriales.titulo??''),[subtitle,setSubtitle]=useState(data.datosEditoriales.subtitulo??'');
  const locked=data.procesos.some(p=>['direccion_creativa','diseno','calidad','validacion_cubierta'].includes(p.tipo)&&p.trabajos.length);
  const save=useMutation({mutationFn:()=>apiFetch('/proyectos/'+id+'/datos-editoriales',{method:'PATCH',body:JSON.stringify({titulo:title.trim()||null,subtitulo:subtitle.trim()||null})}),onSuccess:()=>{void cache.invalidateQueries({queryKey:['proyecto',id]});}});
+ if(data.datosEditoriales.authorSuppliesTitle)return <div className="pg-native"><h3>Título proporcionado por el Autor</h3><p>{data.datosEditoriales.titulo??'El Autor debe entregar el título definitivo junto con su tripa desde el portal.'}</p>{data.datosEditoriales.subtitulo&&<p>{data.datosEditoriales.subtitulo}</p>}</div>;
  return <details className="pg-native" open={!title || !subtitle}><summary>Título y subtítulo definitivos</summary>{locked || !data.guide?.editable ? <><p>{data.datosEditoriales.titulo??'Título pendiente'} · {data.datosEditoriales.subtitulo??'Subtítulo pendiente'}</p>{locked&&<p className="pg-warning">Este cambio puede afectar procesos posteriores. Los títulos son de solo lectura desde el inicio de Creativa o Diseño.</p>}</> : <form className="pg-form" onSubmit={e=>{e.preventDefault();save.mutate();}}><p>Registra los títulos acordados con el Autor para habilitar la reunión creativa.</p><label>Título definitivo<input required maxLength={300} value={title} onChange={e=>setTitle(e.target.value)}/></label><label>Subtítulo definitivo<input required maxLength={300} value={subtitle} onChange={e=>setSubtitle(e.target.value)}/></label><button className="pg-primary" disabled={save.isPending}>Guardar títulos</button>{save.error&&<p role="alert">{save.error.message}</p>}{save.isSuccess&&<p role="status">Títulos registrados en el proyecto.</p>}</form>}</details>;
 }
 function AuthorHandoff({id,path,onSaved}:{id:string;path:GuidePath;onSaved:()=>void}) {
@@ -339,7 +341,17 @@ function PathDetail({ id, data, path, onSelect,onContinue }: { id: string; data:
  if(path.preparationTask)return <PreparationTaskDetail id={id} data={data} path={path} onBack={()=>onSelect()} onContinue={onContinue}/>;
  if(path.id==='diseno'&&path.designHandoff&&guide.editable)return <section className="pg-detail pg-step-detail" aria-label={path.label}><DesignHandoffPanel projectId={id} frame={{context:guideStageContext(path,guide.mode),onBack:()=>onSelect()}} onComplete={()=>next.mutate()}/>{next.error&&<p role="alert">{next.error.message}</p>}</section>;
  if(path.id==='edicion'&&guide.editable&&assignmentFlow)return <section className="pg-detail pg-assignment-detail" aria-label={path.label}><EditorAssignment id={id} data={data} onBack={()=>onSelect()} backLabel="Volver al recorrido" onContinue={()=>setAssignmentFlow(false)}/></section>;
- if(path.id==='edicion'&&path.editorialTracking)return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout compact stage={guideStageCopy('edicion')} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()}><EditorialTrackingPanel tracking={path.editorialTracking} canContinue={path.canContinue} busy={next.isPending} onContinue={()=>next.mutate()}/>{next.error&&<p role="alert">{next.error.message}</p>}</GuideStepLayout></section>;
+ if(path.id==='edicion'&&(path.editorialTracking||path.assignee||path.requirements.some(r=>r.id==='editor'&&r.satisfied))){
+  const tracking=path.editorialTracking??initialEditorialInteraction(path,data.ficha?.authors?.map(a=>a.name).join(', ')||'Autor');
+  const context={...guideStageContext(path,guide.mode),person:null,requirements:[]};
+  const stage=path.editorialTracking?.mode==='crudo_manuscript'?{...guideStageCopy('edicion'),title:'La edición del libro completo',description:'El Autor entrega la tripa y sus preliminares, incluidos o por separado. El Editor la edita y la devuelve para aprobación; después propone los títulos.'}:guideStageCopy('edicion');
+  return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout compact stage={stage} context={context} onBack={()=>onSelect()} showTip={false}>
+   <EditorialTrackingPanel tracking={tracking} title={path.editorialTracking?undefined:path.currentStep} handoff={path.action?.kind==='chapter_author'} canContinue={guide.editable&&path.canContinue} busy={next.isPending} onContinue={()=>next.mutate()}/>
+   {path.canOperate&&path.action?.kind==='chapter_author'&&path.delivery&&<p>Entrega recibida · <a href={path.delivery.url} target="_blank" rel="noopener noreferrer">Abrir documento ↗</a></p>}
+   {path.canOperate&&path.action?.kind==='chapter_author'&&<AuthorHandoff key={path.action.chapter} id={id} path={path} onSaved={refresh}/>}
+   {next.error&&<p role="alert">{next.error.message}</p>}
+  </GuideStepLayout></section>;
+ }
  if (path.id==='preparacion_inicial')
   return <section className="pg-detail pg-step-detail" aria-label={path.label}><GuideStepLayout compact stage={guideStageCopy(path.id,path.label)} context={guideStageContext(path,guide.mode)} onBack={()=>onSelect()} steps={[{label:'Bienvenida',complete:!!data.preparacion.recibidoEn},{label:'Carpetas',complete:data.preparacion.workspace?.status==='READY'}]} current={data.preparacion.recibidoEn?1:0}>
      {path.state==='Completado'||!guide.editable||path.historicalReadOnly?<div className="pg-wizard"><div className="pg-wizard-card"><h2>{path.state==='Completado'?'Bienvenida completada':path.currentStep}</h2><p>{path.instruction}</p><ProjectWorkspaceCard id={id} editable={false} initial={data.preparacion.workspace}/>{path.state==='Completado'&&<button type="button" className="pg-primary" onClick={onContinue}>Continuar →</button>}</div></div>:<PreparacionWizard id={id} data={data} title={data.ficha.project.title} onContinue={onContinue}/>}

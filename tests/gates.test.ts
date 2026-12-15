@@ -107,11 +107,12 @@ describe('GATE-07 — Momento de Activación de la Reunión Creativa (5C)', () =
     expect(resultado.desbloqueado).toBe(false);
   });
 
-  it('Sello (SE): desbloqueado con título, sin depender de fechaFeedbackTripa', () => {
+  it('Sello (SE): desbloqueado con tripa y título del Autor, sin feedback editorial', () => {
     const resultado = evaluarGateMomentoReunionCreativa({
       tituloDefinitivo: 'Título',
       subtituloDefinitivo: 'Subtítulo',
       servicioCodigo: 'SE',
+      selloTripaAutor:{fileId:'tripa-del-autor'},
       fechaFeedbackTripa: null,
     });
     expect(resultado.desbloqueado).toBe(true);
