@@ -1,4 +1,4 @@
-import { useEffect,useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import type { EditorialReviewGuide, EditorialReviewKind, EditorialReviewVersion } from '../../../shared/editorialReview';
 import { readEditorialFile } from '../lib/editorialFiles';
 import { submitEditorReview } from './editorApi';
@@ -46,8 +46,8 @@ function ReviewUploadForm({guide,kind,number,previous,onDone}:{guide:EditorialRe
   </fieldset></form>;
 }
 export function EditorGuidedProject({guide:g,onBack,onRefetch}:{guide:EditorialReviewGuide;onBack:()=>void;onRefetch:()=>Promise<void>}){
-  const [setupError,setSetupError]=useState('');
-  useEffect(()=>{let active=true;void apiFetch('/editores/proyectos/'+g.projectId+'/preparar-edicion',{method:'POST'}).catch(e=>{if(active)setSetupError(e instanceof Error?e.message:'No se pudo preparar la carpeta de estructura.');});return()=>{active=false;};},[g.projectId]);
+  // Each save prepares its destination folder. Rendering the guide must not
+  // take the Drive lock and compete with the Editor's uploads (or StrictMode).
   // Refreshing saved data updates progress, but only the Editor advances the screen.
   const [chosenStep,setStep]=useState<string>(g.currentStep),[chapter,setChapter]=useState<number|null>(null),[extra,setExtra]=useState('');
   const [audioContinuing,setAudioContinuing]=useState(false),[audioError,setAudioError]=useState('');
@@ -69,9 +69,8 @@ export function EditorGuidedProject({guide:g,onBack,onRefetch}:{guide:EditorialR
   return <section className="editor-guided-project" aria-label="Guía de edición del proyecto">
    <GuideStepLayout stage={tripa&&step==='manuscript'?{...EDITOR_GUIDE_STAGES.manuscript,description:'Recibe la tripa completa del Autor y sus preliminares, incluidos o por separado. Envía la versión editada para su aprobación.',tip:'El Autor aprueba la versión editada o devuelve el archivo con comentarios. Repite la revisión hasta su aprobación; después envía las propuestas de título.'}:EDITOR_GUIDE_STAGES[step]} context={editorGuideContext(g,step,activeNumber)} onBack={onBack} backLabel="Volver a Mi trabajo" steps={steps} current={activeStep} onSelectStep={index=>setStep(steps[index].id!)} stepsAriaLabel="Pasos de edición">
     <header className="editor-guide-project"><span className="pg-eyebrow">GUÍA DE EDICIÓN</span><h1>{g.title}</h1><p>{g.authors}</p></header>
-    {setupError&&<p role="alert">{setupError}</p>}
     {g.blockedReason&&<p className="eo-error" role="alert">{g.blockedReason}</p>}{!g.authorHasAccount&&<p className="eo-notice">El Autor necesita una cuenta activa. Solicita al Especialista que lo invite para poder enviarle los capítulos.</p>}
-    {step==='interviews'&&(g.extraction?.sesiones.length?<EdicionExtraccionWizard projectId={g.projectId} extraction={g.extraction} onRefetch={()=>{void onRefetch();}} structureProposalComplete={!!g.assets?.some(a=>a.slot==='structure_proposal')} structureProposal={<EditorialAssetsPanel guide={g} slots={['structure_proposal']} onDone={onRefetch}/>} onContinue={()=>setStep('chapters')}/>:<div className="mw-wizard-card"><h2>Esperando el cronograma de entrevistas</h2><p>El Especialista debe programar las sesiones de extracción antes de comenzar. Cuando estén listas, aparecerán aquí.</p></div>)}
+    {step==='interviews'&&(g.extraction?.sesiones.length?<EdicionExtraccionWizard projectId={g.projectId} extraction={g.extraction} onRefetch={onRefetch} structureProposalComplete={!!g.assets?.some(a=>a.slot==='structure_proposal')} structureProposal={<EditorialAssetsPanel guide={g} slots={['structure_proposal']} onDone={onRefetch}/>} onContinue={()=>setStep('chapters')}/>:<div className="mw-wizard-card"><h2>Esperando el cronograma de entrevistas</h2><p>El Especialista debe programar las sesiones de extracción antes de comenzar. Cuando estén listas, aparecerán aquí.</p></div>)}
     {step==='kit'&&(crudo?<><article className="mw-wizard-card"><h2>Preliminares del Autor</h2><p>El Autor entrega sus preliminares después de enviar todos los capítulos. Descárgalos y únelos a los capítulos aprobados para preparar la tripa completa.</p>{PRELIMINARY_SLOTS.map(slot=>{const file=g.assets?.find(a=>a.slot===slot);return <p key={slot}>{EDITORIAL_SLOTS[slot].label} · {file?<a href={file.url} target="_blank" rel="noreferrer">Descargar {file.name}</a>:'Esperando entrega del Autor'}</p>;})}</article><EditorialAssetsPanel guide={g} slots={['synopsis','summary']} onDone={onRefetch} onContinue={()=>setStep('audio')}/></>:<EditorialAssetsPanel guide={g} slots={KIT_SLOTS} directory onDone={onRefetch} onContinue={()=>setStep('audio')}/>)}
     {step==='audio'&&<><EditorialAssetsPanel guide={g} slots={['audio']} onDone={onRefetch} onContinue={()=>{void continueAudio();}} continuing={audioContinuing}/>{audioError&&<p role="alert" className="eo-error">{audioError}</p>}</>}
     {step==='chapters'&&<>

@@ -43,6 +43,8 @@ async function main(){
   assert.equal(await obtenerEspecialistaActual(id,p.especialistaId,tx),specialistId,'Specialist assignment changed');
   const works=await tx.select().from(s.workItems).where(eq(s.workItems.proyectoId,id));
   assert(works.every(w=>['intake_rrpp','asignacion_especialista','preparacion_inicial'].includes(w.tipo)),'Later production work exists');
+  const initialFacts=await projectWorkflowFacts(id,tx);
+  assert.equal(initialFacts.chapters.length+initialFacts.extraction.length+initialFacts.correction.length+initialFacts.designs.length+initialFacts.approvals.length+initialFacts.creative.length,0,'Later production records exist');
   for(const table of ['solicitudes_area','approval_requests','author_documents','reuniones_extraccion']){
    const col=['approval_requests','author_documents'].includes(table)?'project_id':'proyecto_id';
    const r=await tx.execute(sql`select count(*)::int total from ${sql.identifier(table)} where ${sql.identifier(col)}=${id}`);assert.equal(r.rows[0]?.total,0,'Unexpected downstream records in '+table);
@@ -68,7 +70,7 @@ async function main(){
   const active=await tx.select().from(s.projectAssignments).where(and(eq(s.projectAssignments.proyectoId,id),eq(s.projectAssignments.tipo,'especialista'),isNull(s.projectAssignments.workItemId),isNull(s.projectAssignments.finalizadoEn)));
   for(const assignment of active)await tx.update(s.projectAssignments).set({finalizadoEn:now,motivoFin:'Reinicio de pruebas solicitado tras eliminar la carpeta de Jhosep'}).where(eq(s.projectAssignments.id,assignment.id));
   await tx.insert(s.projectAssignments).values({proyectoId:id,tipo:'especialista',usuarioId:specialistId,asignadoEn:now});
-  await tx.update(s.proyectos).set({estado:'en_proceso',categoriaStandBy:null,especialistaId:specialistId,editorId:null,correctorId:null,disenadorId:null,fechaProgramadaInicio:today,fechaRealInicio:null,tituloDefinitivo:null,subtituloDefinitivo:null,fechaExtraccionContenido:null,fechaCreacionContenido:null,fechaFeedbackTripa:null,fechaAsignacionCorreccion:null,fechaAsignacionDiseno:null,fechaTripaDiagramada:null,fechaAprobacionFinal:null,propuestaPortadaUrl:null,portadaDecisionAutor:'pendiente',portadaFeedback:null}).where(eq(s.proyectos.id,id));
+  await tx.update(s.proyectos).set({estado:'en_proceso',categoriaStandBy:null,especialistaId:specialistId,editorId:null,correctorId:null,disenadorId:null,fechaProgramadaInicio:today,fechaRealInicio:null,tituloDefinitivo:null,subtituloDefinitivo:null,subtituloEstado:null,audiocapitulosContinuadoEn:null,crudoTripaAutor:null,selloTripaAutor:null,manuscritoUrl:null,fechaExtraccionContenido:null,fechaCreacionContenido:null,fechaFeedbackTripa:null,fechaAsignacionCorreccion:null,fechaAsignacionDiseno:null,fechaTripaDiagramada:null,fechaAprobacionFinal:null,propuestaPortadaUrl:null,portadaDecisionAutor:'pendiente',portadaFeedback:null}).where(eq(s.proyectos.id,id));
   await tx.insert(s.preparacionesProyecto).values({proyectoId:id});
   await tx.insert(s.workItems).values({proyectoId:id,tipo:'preparacion_inicial',estado:'pendiente'}).onConflictDoUpdate({target:[s.workItems.proyectoId,s.workItems.tipo,s.workItems.businessKey],set:{estado:'pendiente',fechaInicioReal:null,fechaFinReal:null,fechaInicioPautada:null,fechaFinPautada:null,totalDias:null,gateBloqueante:null,observaciones:null,updatedAt:now}});
   await tx.insert(s.auditLogs).values({actorId:null,accion:batch,entityType:'proyecto',entityId:id,proyectoId:id,detalles:{requestedBy:'Usuario local',reason:'Reiniciar para autor y especialista después de borrar la carpeta',backupDir,previousWorkspace:oldWorkspace??null,previousPreparation:oldPrep??null,previousAssignments:active.map(a=>a.id)}});
@@ -77,6 +79,7 @@ async function main(){
   assert(evaluarPreparacionComercial({...facts.p,...facts.traceability[0],autores:[{id:authorId}]}).listoParaRrpp,'Commercial data is incomplete');
   assert(evaluarPreparacionRrpp(facts.traceability[0]!,facts.serviceCode).listoParaJefatura,'RRPP data is incomplete');
   const prep=facts.preparation[0]!;
+  assert(!facts.p.selloTripaAutor&&!facts.p.crudoTripaAutor&&!facts.p.manuscritoUrl&&!facts.p.tituloDefinitivo&&!facts.p.subtituloDefinitivo&&!facts.p.subtituloEstado,'An author submission survived');
   assert(!prep.recibidoEn&&!prep.primerContactoEn&&!prep.reunionOperativaMeetUrl&&!prep.reunionOperativaEnviadaEn&&!prep.reunionOperativaRealizada,'Preparation did not restart');
   assert(INITIAL_PREPARATION_DOCUMENTS.every(d=>prep[d.field]===null),'A preparation file survived');
   const workspace=(await workspaceSummaries([id],tx)).get(id)!;assert.equal(workspace.status,'NOT_CONFIGURED');assert.equal(workspace.rootFolderUrl,null);

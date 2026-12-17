@@ -1,0 +1,18 @@
+{
+  "checks": [
+    "Continue is visible and disabled while material is missing",
+    "Selecting development mode does not claim unsaved files are complete",
+    "Notes cannot race the video save",
+    "The second save waits for the updated guide",
+    "Video alone does not unlock Continue",
+    "A failed save leaves Continue disabled and permits retry",
+    "Both saved development records unlock Continue",
+    "Rendering under StrictMode does not start a competing Drive setup",
+    "Retrying notes does not resubmit the successful video",
+    "desktop has no horizontal overflow",
+    "mobile has no horizontal overflow",
+    "Continue advances to chapter upload",
+    "No browser runtime errors"
+  ],
+  "errors": []
+}

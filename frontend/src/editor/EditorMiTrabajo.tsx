@@ -112,7 +112,7 @@ export function EditorMiTrabajo() {
 // Especialista en Preparación Inicial. Nada de panel angosto a la derecha.
 const nombreSesion = (s: SesionExtraccion) => s.tipo === 'estructura' ? 'Reunión de estructura' : 'Capítulo ' + s.numero;
 const sesionResuelta = (s: SesionExtraccion) => s.realizada && !!s.videoUrl && !!s.notasGeminiUrl;
-export function EdicionExtraccionWizard({ projectId, extraction, onRefetch, onContinue, structureProposal, structureProposalComplete=true }: { projectId:string; extraction: NonNullable<EditorWorkDetail['extraction']>; onRefetch: () => void; onContinue?:()=>void; structureProposal?:ReactNode; structureProposalComplete?:boolean }) {
+export function EdicionExtraccionWizard({ projectId, extraction, onRefetch, onContinue, structureProposal, structureProposalComplete=true }: { projectId:string; extraction: NonNullable<EditorWorkDetail['extraction']>; onRefetch: () => void | Promise<void>; onContinue?:()=>void; structureProposal?:ReactNode; structureProposalComplete?:boolean }) {
   const sesiones = [...extraction.sesiones].sort((a,b)=>Number(b.tipo==='estructura')-Number(a.tipo==='estructura')||a.numero-b.numero);
   const resuelta = (s:SesionExtraccion) => sesionResuelta(s) && (s.tipo!=='estructura'||structureProposalComplete);
   const estructuraPendiente=sesiones.findIndex(s=>s.tipo==='estructura'&&!resuelta(s));
@@ -121,7 +121,8 @@ export function EdicionExtraccionWizard({ projectId, extraction, onRefetch, onCo
   const [started, setStarted] = useState(() => sesiones.some(s => !!s.meetUrl || s.realizada));
   const sesion = sesiones[Math.min(activo, sesiones.length - 1)]!;
   const posterior=sesiones.findIndex((s,i)=>i>activo&&!resuelta(s));
-  const siguientePendiente = posterior>=0?posterior:sesiones.findIndex(s=>!resuelta(s));
+  const siguientePendiente = posterior>=0?posterior:sesiones.findIndex((s,i)=>i!==activo&&!resuelta(s));
+  const pendientes=[!sesion.realizada&&'marcar la reunión como realizada',!sesion.videoUrl&&'guardar la grabación',!sesion.notasGeminiUrl&&'guardar las notas de Gemini',sesion.tipo==='estructura'&&!structureProposalComplete&&'guardar la propuesta de estructura'].filter(Boolean);
   return <section className="editor-extraction-guide" aria-label="Coordinación de extracción">
     {extraction.allowEarlyCompletion&&<p className="eo-notice">Modo de pruebas: puedes marcar reuniones completadas sin esperar su fecha. El calendario del Autor conserva su secuencia por día.</p>}
     {!started
@@ -136,9 +137,10 @@ export function EdicionExtraccionWizard({ projectId, extraction, onRefetch, onCo
          <SesionExtraccionCard key={sesion.id} projectId={projectId} sesion={sesion} allowEarlyCompletion={extraction.allowEarlyCompletion} onDone={onRefetch} />
          {sesion.tipo==='estructura'&&sesion.realizada&&structureProposal}
          {sesion.tipo==='estructura'&&!resuelta(sesion)&&<p className="mw-caption">Completa la reunión de estructura, su grabación, las notas de Gemini y la propuesta para habilitar las sesiones de capítulos.</p>}
-         {resuelta(sesion) && (siguientePendiente >= 0
-          ? <button type="button" className="ec-primary mw-wizard-continue" onClick={() => setActivo(siguientePendiente)}>Continuar a {nombreSesion(sesiones[siguientePendiente]!)} →</button>
-          : <><p className="eo-notice">✓ Completaste todas las sesiones de extracción.</p>{onContinue&&<button type="button" className="ec-primary mw-wizard-continue" onClick={onContinue}>Continuar a subir los capítulos →</button>}</>)}
+         {!resuelta(sesion)&&<p role="status" className="mw-caption">Para continuar falta: {pendientes.join(', ')}.</p>}
+         {siguientePendiente >= 0
+          ? <button type="button" className="ec-primary mw-wizard-continue" disabled={!resuelta(sesion)} onClick={() => setActivo(siguientePendiente)}>Continuar a {nombreSesion(sesiones[siguientePendiente]!)} →</button>
+          : <>{resuelta(sesion)&&<p className="eo-notice">✓ Completaste todas las sesiones de extracción.</p>}{onContinue&&<button type="button" className="ec-primary mw-wizard-continue" disabled={!resuelta(sesion)} onClick={onContinue}>Continuar a subir los capítulos →</button>}</>}
         </div>
        </>}
   </section>;
@@ -162,28 +164,29 @@ function MeetSesionForm({ projectId, reunionId, onDone }: { projectId: string; r
   return <form className="ep-form" onSubmit={submit}><label>Enlace de Google Meet<input type="url" required placeholder="https://meet.google.com/…" value={url} onChange={e => setUrl(e.target.value)} /></label>{error && <p role="alert" className="eo-error">{error}</p>}<button className="ec-primary" disabled={busy}>{busy ? 'Compartiendo…' : 'Compartir con el Autor'}</button></form>;
 }
 // El Editor pega el enlace; el servidor copia o importa el video a Drive.
-function VideoSesionForm({ projectId, reunionId, onDone }: { projectId: string; reunionId: string; onDone: () => void }) {
+type SaveSessionMaterial = (action: () => Promise<unknown>) => Promise<void>;
+function VideoSesionForm({ projectId, reunionId, save, disabled }: { projectId: string; reunionId: string; save: SaveSessionMaterial; disabled:boolean }) {
   const [source,setSource]=useState(emptyFileSource), [busy, setBusy] = useState(false), [error, setError] = useState('');
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError('');
-    try { if(source.omitUpload)await apiFetch('/proyectos/'+projectId+'/extraccion/'+reunionId+'/video',{method:'PATCH',body:JSON.stringify({omitUpload:true})});else if(source.file)await subirVideoSesionArchivo(projectId,reunionId,source.file);else await registrarVideoSesion(projectId, reunionId, source.driveUrl.trim()); onDone(); }
+    try { await save(async()=>{if(source.omitUpload)await apiFetch('/proyectos/'+projectId+'/extraccion/'+reunionId+'/video',{method:'PATCH',body:JSON.stringify({omitUpload:true})});else if(source.file)await subirVideoSesionArchivo(projectId,reunionId,source.file);else await registrarVideoSesion(projectId, reunionId, source.driveUrl.trim());}); }
     catch (err) { setError(err instanceof Error ? err.message : 'No se pudo guardar.'); }
     finally { setBusy(false); }
   }
-  return <form className="ep-form" onSubmit={submit}><EditorialFileSourceField label="Grabación de la reunión" value={source} onChange={setSource} accept="video/mp4,video/webm,video/quicktime,video/ogg" disabled={busy}/><p className="mw-caption">Archivo de hasta 200 MB o enlace de Drive para videos más grandes. Lo guardamos en la carpeta de la sesión.</p>{error && <p role="alert" className="eo-error">{error}</p>}<button className="ec-secondary" disabled={busy}>{busy ? 'Guardando video en Drive…' : 'Guardar grabación en el proyecto'}</button></form>;
+  return <form className="ep-form" onSubmit={submit}><EditorialFileSourceField label="Grabación de la reunión" value={source} onChange={setSource} accept="video/mp4,video/webm,video/quicktime,video/ogg" disabled={busy||disabled}/><p className="mw-caption">Archivo de hasta 200 MB o enlace de Drive para videos más grandes. Lo guardamos en la carpeta de la sesión.</p>{error && <p role="alert" className="eo-error">{error}</p>}<button className="ec-secondary" disabled={busy||disabled}>{busy ? 'Guardando video en Drive…' : 'Guardar grabación en el proyecto'}</button></form>;
 }
 // Notas de Gemini: archivo real, chico — mismo patrón de subida que el
 // resto de documentos del proyecto, pero a Entrevistas/Capítulo N.
-function NotasSesionUpload({ projectId, reunionId, onDone }: { projectId: string; reunionId: string; onDone: () => void }) {
+function NotasSesionUpload({ projectId, reunionId, save, disabled }: { projectId: string; reunionId: string; save: SaveSessionMaterial; disabled:boolean }) {
   const [source,setSource]=useState(emptyFileSource),[busy, setBusy] = useState(false), [error, setError] = useState('');
   async function receive(e:FormEvent) {
     e.preventDefault();if(busy)return;
     setBusy(true); setError('');
-    try { if(source.omitUpload)await apiFetch('/proyectos/'+projectId+'/extraccion/'+reunionId+'/notas',{method:'POST',body:JSON.stringify({omitUpload:true})});else if(source.file)await subirNotasSesion(projectId, reunionId, source.file);else await importarNotasSesion(projectId,reunionId,source.driveUrl.trim()); onDone(); }
+    try { await save(async()=>{if(source.omitUpload)await apiFetch('/proyectos/'+projectId+'/extraccion/'+reunionId+'/notas',{method:'POST',body:JSON.stringify({omitUpload:true})});else if(source.file)await subirNotasSesion(projectId, reunionId, source.file);else await importarNotasSesion(projectId,reunionId,source.driveUrl.trim());}); }
     catch (err) { setError(err instanceof Error ? err.message : 'No se pudo subir el archivo.'); }
     finally { setBusy(false); }
   }
-  return <form className="ep-form" onSubmit={receive}><EditorialFileSourceField label="Notas de Gemini" value={source} onChange={setSource} accept=".pdf,.doc,.docx,.txt" disabled={busy}/>{error&&<p role="alert" className="eo-error">{error}</p>}<button className="ec-secondary" disabled={busy}>{busy?'Guardando…':'Guardar notas de Gemini'}</button></form>;
+  return <form className="ep-form" onSubmit={receive}><EditorialFileSourceField label="Notas de Gemini" value={source} onChange={setSource} accept=".pdf,.doc,.docx,.txt" disabled={busy||disabled}/>{error&&<p role="alert" className="eo-error">{error}</p>}<button className="ec-secondary" disabled={busy||disabled}>{busy?'Guardando…':'Guardar notas de Gemini'}</button></form>;
 }
 function SolicitarCambioForm({ onSubmit, onCancel, busy, error }: { onSubmit: (fechaHora: string, motivo: string) => void; onCancel: () => void; busy: boolean; error: string }) {
   const [fechaHora, setFechaHora] = useState(''), [motivo, setMotivo] = useState('');
@@ -194,8 +197,14 @@ function SolicitarCambioForm({ onSubmit, onCancel, busy, error }: { onSubmit: (f
     <div className="eo-actions"><button className="ec-primary" disabled={busy}>{busy ? 'Enviando…' : 'Enviar propuesta'}</button><button type="button" disabled={busy} onClick={onCancel}>Cancelar</button></div>
   </form>;
 }
-function SesionExtraccionCard({ projectId, sesion, onDone, allowEarlyCompletion=false }: { projectId: string; sesion: SesionExtraccion; onDone: () => void; allowEarlyCompletion?:boolean }) {
+function SesionExtraccionCard({ projectId, sesion, onDone, allowEarlyCompletion=false }: { projectId: string; sesion: SesionExtraccion; onDone: () => void | Promise<void>; allowEarlyCompletion?:boolean }) {
   const [modo, setModo] = useState<'' | 'cambio'>(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [materialBusy,setMaterialBusy]=useState(false),savingMaterial=useRef(false);
+  const saveMaterial:SaveSessionMaterial=async action=>{
+    if(savingMaterial.current)return;
+    savingMaterial.current=true;setMaterialBusy(true);
+    try{await action();await onDone();}finally{savingMaterial.current=false;setMaterialBusy(false);}
+  };
   const yaOcurrio = !!sesion.fechaHora && new Date(sesion.fechaHora) <= new Date();
   async function run(action: () => Promise<unknown>) {
     setBusy(true); setError('');
@@ -219,8 +228,8 @@ function SesionExtraccionCard({ projectId, sesion, onDone, allowEarlyCompletion=
     {modo === 'cambio' && <SolicitarCambioForm busy={busy} error={error} onCancel={() => setModo('')} onSubmit={(fechaHora, motivo) => run(() => solicitarCambioSesion(projectId, sesion.id, { fechaHora, motivo: motivo || undefined }))} />}
     {sesion.realizada && <div className="mw-work-actions">
       {(isOmittedFileUrl(sesion.videoUrl)||isOmittedFileUrl(sesion.notasGeminiUrl))&&<p role="status">Archivos omitidos en desarrollo. Puedes subir los originales cuando quieras.</p>}
-      {sesion.videoUrl&&!isOmittedFileUrl(sesion.videoUrl) ? <p className="eo-notice"><span aria-hidden="true">✓</span> Video copiado a la carpeta del proyecto · <a href={sesion.videoUrl} target="_blank" rel="noreferrer">Abrir ↗</a></p> : <VideoSesionForm projectId={projectId} reunionId={sesion.id} onDone={onDone} />}
-      {sesion.notasGeminiUrl&&!isOmittedFileUrl(sesion.notasGeminiUrl) ? <p className="eo-notice"><span aria-hidden="true">✓</span> Notas de Gemini subidas · <a href={sesion.notasGeminiUrl} target="_blank" rel="noreferrer">Abrir ↗</a></p> : <NotasSesionUpload projectId={projectId} reunionId={sesion.id} onDone={onDone} />}
+      {sesion.videoUrl ? <><p className="eo-notice"><span aria-hidden="true">✓</span> {isOmittedFileUrl(sesion.videoUrl)?'Grabación registrada sin archivo en desarrollo.':<>Video copiado a la carpeta del proyecto · <a href={sesion.videoUrl} target="_blank" rel="noreferrer">Abrir ↗</a></>}</p>{isOmittedFileUrl(sesion.videoUrl)&&<details><summary>Subir la grabación original</summary><VideoSesionForm projectId={projectId} reunionId={sesion.id} save={saveMaterial} disabled={materialBusy}/></details>}</> : <VideoSesionForm projectId={projectId} reunionId={sesion.id} save={saveMaterial} disabled={materialBusy}/>}
+      {sesion.notasGeminiUrl ? <><p className="eo-notice"><span aria-hidden="true">✓</span> {isOmittedFileUrl(sesion.notasGeminiUrl)?'Notas de Gemini registradas sin archivo en desarrollo.':<>Notas de Gemini subidas · <a href={sesion.notasGeminiUrl} target="_blank" rel="noreferrer">Abrir ↗</a></>}</p>{isOmittedFileUrl(sesion.notasGeminiUrl)&&<details><summary>Subir las notas originales</summary><NotasSesionUpload projectId={projectId} reunionId={sesion.id} save={saveMaterial} disabled={materialBusy}/></details>}</> : <NotasSesionUpload projectId={projectId} reunionId={sesion.id} save={saveMaterial} disabled={materialBusy}/>}
     </div>}
   </article>;
 }

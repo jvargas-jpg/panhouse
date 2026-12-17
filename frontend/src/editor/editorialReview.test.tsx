@@ -9,6 +9,7 @@ import type { EditorialReviewGuide, EditorialReviewVersion } from '../../../shar
 import type { Approval } from '../portalAutor/authorPortalApi';
 import {EditorialTrackingPanel} from '../proyectos/EditorialTrackingPanel';
 import {editorialTracking,KIT_SLOTS} from '../../../shared/editorialAssets';
+import {omittedFileUrl} from '../../../shared/developmentFiles';
 vi.stubGlobal('React',React);
 const review:EditorialReviewVersion={id:'review',status:'changes_requested',metadata:{kind:'chapter',version:2,chapterNumber:1,requestKey:'key'},response:{feedbackFile:{id:'feedback',name:'Capítulo 1 v2 con feedback.pdf',url:'/feedback',mimeType:'application/pdf',revisionId:'revision'}},feedback:'Ajustar el final',requestedAt:'2026-11-20T12:00:00Z',decidedAt:'2026-11-20T13:00:00Z',file:{name:'Capítulo 1 v2.pdf',url:'/version'}};
 const guide:EditorialReviewGuide={projectId:'project',title:'Nuestro libro',authors:'Autora',serviceCode:'EF',currentStep:'chapters',blockedReason:null,authorHasAccount:true,chapters:[{number:1,latest:review,history:[review]}],manuscript:null,titles:null,history:[review],selectedTitle:null};
@@ -68,6 +69,22 @@ describe('Guía del Editor y decisiones del Autor',()=>{
   const html=view(true);expect(html).toContain('Modo de pruebas');expect(html).toMatch(/<button class="ec-primary">Marcar reunión completada/);
   expect(html).not.toContain('aria-label="Propuesta de estructura"');
  });
+ it('muestra Continuar bloqueado con el material pendiente y lo habilita al guardar ambos archivos',()=>{
+  const session={id:'chapter',numero:1,tipo:'capitulo' as const,fechaHora:'2026-12-01T14:00:00Z',duracionMinutos:90,realizada:true,meetUrl:'https://meet.google.com/abc-defg-hij',videoUrl:null as string|null,notasGeminiUrl:null as string|null,solicitudCambio:null,solicitudCambioPropia:null};
+  const view=()=>render(<EditorGuidedProject guide={{...guide,currentStep:'interviews',extraction:{sesiones:[session]}}} onBack={()=>{}} onRefetch={async()=>{}}/>);
+  let html=view();
+  expect(html).toContain('Para continuar falta: guardar la grabación, guardar las notas de Gemini.');
+  expect(html).toMatch(/<button\b(?=[^>]*disabled)[^>]*>Continuar a subir los capítulos/);
+  session.videoUrl=omittedFileUrl('chapter-folder');html=view();
+  expect(html).toContain('Grabación registrada sin archivo en desarrollo.');
+  expect(html).toContain('Para continuar falta: guardar las notas de Gemini.');
+  expect(html).toMatch(/<button\b(?=[^>]*disabled)[^>]*>Continuar a subir los capítulos/);
+  session.notasGeminiUrl=omittedFileUrl('chapter-folder');html=view();
+  expect(html).toContain('Notas de Gemini registradas sin archivo en desarrollo.');
+  expect(html).toContain('Completaste todas las sesiones de extracción.');
+  expect(html).toMatch(/<button type="button" class="ec-primary mw-wizard-continue">Continuar a subir los capítulos/);
+  expect(html).not.toContain('Para continuar falta:');
+ });
  it('el seguimiento muestra ambas personas y bloquea Continuar hasta aprobar un título',()=>{
   const input={editorName:'Elena',authorName:'Jhosep',sessions:[{numero:1,tipo:'capitulo',realizada:true,videoUrl:'video',notasGeminiUrl:'gemini'}],numbers:[1],assets:KIT_SLOTS.map(slot=>({slot,chapterNumber:null})),reviews:[{status:'approved',editorialReview:{kind:'chapter',chapterNumber:1,version:1},editorialResponse:null},{status:'approved',editorialReview:{kind:'manuscript',version:1},editorialResponse:null}]};
   const pending=render(<EditorialTrackingPanel tracking={editorialTracking(input)} canContinue={false} busy={false} onContinue={()=>{}}/>);
@@ -114,7 +131,7 @@ describe('Guía del Editor y decisiones del Autor',()=>{
   expect(html).toContain('aria-label="Propuesta de estructura"');
   expect(html).toContain('Propuesta de estructura pendiente');
   expect(html).toMatch(/<button\b(?=[^>]*disabled)[^>]*><span aria-hidden="true">2<\/span>Capítulo 1/);
-  expect(html).not.toContain('Continuar a Capítulo 1');
+  expect(html).toMatch(/<button\b(?=[^>]*disabled)[^>]*>Continuar a Capítulo 1/);
  });
  it('con la propuesta guardada abre la sesión de capítulo sin repetir la carga de estructura',()=>{
   const structure={id:'structure',numero:1,tipo:'estructura' as const,fechaHora:'2026-12-01T14:00:00Z',duracionMinutos:60,realizada:true,meetUrl:'https://meet.google.com/abc-defg-hij',videoUrl:'video',notasGeminiUrl:'gemini',solicitudCambio:null,solicitudCambioPropia:null};
